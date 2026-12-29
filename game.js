@@ -40,23 +40,36 @@
     rainIntensity: 0.65,
     raindrops: [],
     clouds: [],
+    splashes: [],
+    mistOffset: 0,
   };
 
   function seedAtmosphere() {
-    state.raindrops = Array.from({ length: 140 }, () => ({
+    state.raindrops = Array.from({ length: 165 }, () => ({
       x: Math.random() * SCREEN.width,
       y: Math.random() * SCREEN.height,
-      len: 12 + Math.random() * 18,
-      speed: 520 + Math.random() * 280,
-      alpha: 0.14 + Math.random() * 0.26,
+      len: 12 + Math.random() * 20,
+      speed: 520 + Math.random() * 300,
+      alpha: 0.14 + Math.random() * 0.28,
     }));
 
     state.clouds = [
-      { x: 140, y: 95, rx: 140, ry: 42, speed: 12 },
-      { x: 420, y: 72, rx: 185, ry: 50, speed: 8 },
-      { x: 780, y: 90, rx: 170, ry: 46, speed: 10 },
-      { x: 1090, y: 68, rx: 155, ry: 44, speed: 14 },
+      { x: 100, y: 88, rx: 165, ry: 46, speed: 9, layer: 0 },
+      { x: 420, y: 66, rx: 210, ry: 54, speed: 7, layer: 0 },
+      { x: 760, y: 82, rx: 190, ry: 50, speed: 8, layer: 0 },
+      { x: 1110, y: 64, rx: 175, ry: 48, speed: 10, layer: 0 },
+      { x: 240, y: 128, rx: 150, ry: 38, speed: 15, layer: 1 },
+      { x: 640, y: 118, rx: 175, ry: 40, speed: 13, layer: 1 },
+      { x: 1020, y: 132, rx: 160, ry: 36, speed: 16, layer: 1 },
     ];
+
+    state.splashes = Array.from({ length: 24 }, () => ({
+      x: Math.random() * SCREEN.width,
+      y: 420 + Math.random() * 170,
+      phase: Math.random() * Math.PI * 2,
+      speed: 3 + Math.random() * 3,
+      radius: 4 + Math.random() * 6,
+    }));
   }
 
   // Keep canvas crisp on high-DPI screens while preserving logical 1280x720 space
@@ -92,12 +105,18 @@
     state.reservoirLevel = 0.56 + Math.sin(state.time * 0.8) * 0.06;
     state.basinLevel = 0.27 + Math.sin(state.time * 0.8 - 0.9) * 0.04;
 
-    // Move clouds
+    // Drift mist & clouds
+    state.mistOffset = (state.mistOffset + 18 * dt) % SCREEN.width;
     for (const cloud of state.clouds) {
       cloud.x += cloud.speed * dt;
-      if (cloud.x - cloud.rx > SCREEN.width + 40) {
-        cloud.x = -cloud.rx - 40;
+      if (cloud.x - cloud.rx > SCREEN.width + 60) {
+        cloud.x = -cloud.rx - 60;
       }
+    }
+
+    // Update rain splash ripples
+    for (const s of state.splashes) {
+      s.phase += s.speed * dt;
     }
 
     // Move rain streaks
@@ -122,59 +141,231 @@
   }
 
   // --- Rendering Layers ---
-  function renderSky() {
-    const grad = ctx.createLinearGradient(0, 0, 0, SCREEN.height);
-    grad.addColorStop(0, "#14202b");
-    grad.addColorStop(0.38, "#223445");
-    grad.addColorStop(0.75, "#192633");
-    grad.addColorStop(1, "#0f1821");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, SCREEN.width, SCREEN.height);
+  function drawCloudCluster(cloud) {
+    const isBack = cloud.layer === 0;
+    const baseColor = isBack ? "rgba(22, 34, 46, 0.72)" : "rgba(15, 25, 34, 0.82)";
+    const highlightColor = isBack ? "rgba(88, 118, 140, 0.22)" : "rgba(110, 145, 168, 0.16)";
 
-    // Distant mountain silhouettes
-    ctx.fillStyle = "#172430";
+    ctx.fillStyle = baseColor;
     ctx.beginPath();
-    ctx.moveTo(0, 320);
-    ctx.lineTo(180, 210);
-    ctx.lineTo(390, 275);
-    ctx.lineTo(610, 195);
-    ctx.lineTo(860, 265);
-    ctx.lineTo(1080, 200);
-    ctx.lineTo(1280, 260);
+    ctx.ellipse(cloud.x, cloud.y, cloud.rx, cloud.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cloud.x - cloud.rx * 0.45, cloud.y + 10, cloud.rx * 0.56, cloud.ry * 0.72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(cloud.x + cloud.rx * 0.48, cloud.y + 8, cloud.rx * 0.52, cloud.ry * 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle monsoon silver-lining ridge
+    ctx.fillStyle = highlightColor;
+    ctx.beginPath();
+    ctx.ellipse(cloud.x - cloud.rx * 0.12, cloud.y - cloud.ry * 0.42, cloud.rx * 0.48, cloud.ry * 0.28, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function renderMountains() {
+    // Far misty ridge
+    const farGrad = ctx.createLinearGradient(0, 150, 0, 400);
+    farGrad.addColorStop(0, "#243747");
+    farGrad.addColorStop(1, "#182633");
+    ctx.fillStyle = farGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 340);
+    ctx.lineTo(130, 200);
+    ctx.lineTo(290, 255);
+    ctx.lineTo(480, 170);
+    ctx.lineTo(660, 240);
+    ctx.lineTo(840, 165);
+    ctx.lineTo(1030, 235);
+    ctx.lineTo(1180, 180);
+    ctx.lineTo(1280, 230);
     ctx.lineTo(1280, SCREEN.height);
     ctx.lineTo(0, SCREEN.height);
     ctx.closePath();
     ctx.fill();
 
-    // Storm clouds
-    for (const cloud of state.clouds) {
-      ctx.fillStyle = "rgba(18, 28, 38, 0.72)";
+    // Mid emerald-slate mountain slopes
+    const midGrad = ctx.createLinearGradient(0, 220, 0, 460);
+    midGrad.addColorStop(0, "#1f3e3b");
+    midGrad.addColorStop(0.6, "#17302e");
+    midGrad.addColorStop(1, "#122424");
+    ctx.fillStyle = midGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 370);
+    ctx.quadraticCurveTo(160, 250, 320, 320);
+    ctx.quadraticCurveTo(490, 225, 650, 325);
+    ctx.quadraticCurveTo(850, 235, 1020, 315);
+    ctx.quadraticCurveTo(1160, 255, 1280, 310);
+    ctx.lineTo(1280, SCREEN.height);
+    ctx.lineTo(0, SCREEN.height);
+    ctx.closePath();
+    ctx.fill();
+
+    // Atmospheric mist band drifting across valleys
+    ctx.fillStyle = "rgba(180, 210, 225, 0.08)";
+    for (let i = -1; i <= 1; i++) {
+      const mx = (state.mistOffset + i * 640) % (SCREEN.width + 640) - 320;
       ctx.beginPath();
-      ctx.ellipse(cloud.x, cloud.y, cloud.rx, cloud.ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(
-        cloud.x - cloud.rx * 0.45,
-        cloud.y + 10,
-        cloud.rx * 0.55,
-        cloud.ry * 0.72,
-        0,
-        0,
-        Math.PI * 2
-      );
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(
-        cloud.x + cloud.rx * 0.48,
-        cloud.y + 8,
-        cloud.rx * 0.5,
-        cloud.ry * 0.68,
-        0,
-        0,
-        Math.PI * 2
-      );
+      ctx.ellipse(mx + 320, 325, 360, 34, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  function renderPaddyFields() {
+    // Rolling terraced hills behind downstream basin (right side) & upper banks (left side)
+    const rightTerraces = [
+      { y: 345, h: 42, color: "#2d5a34", rim: "#488547" },
+      { y: 382, h: 46, color: "#26502d", rim: "#3f7a40" },
+      { y: 422, h: 52, color: "#1f4426", rim: "#356a38" },
+      { y: 468, h: 64, color: "#193820", rim: "#2d5931" },
+    ];
+
+    for (let i = 0; i < rightTerraces.length; i++) {
+      const t = rightTerraces[i];
+      ctx.fillStyle = t.color;
+      ctx.beginPath();
+      ctx.moveTo(690, t.y + 18);
+      ctx.bezierCurveTo(840, t.y - 12, 1080, t.y + 16, 1280, t.y - 6);
+      ctx.lineTo(1280, t.y + t.h + 40);
+      ctx.lineTo(690, t.y + t.h + 40);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mud bund / wet paddy rim highlight
+      ctx.strokeStyle = t.rim;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(690, t.y + 18);
+      ctx.bezierCurveTo(840, t.y - 12, 1080, t.y + 16, 1280, t.y - 6);
+      ctx.stroke();
+
+      // Subtle shimmering water strips inside paddy terraces
+      ctx.strokeStyle = "rgba(150, 215, 225, 0.2)";
+      ctx.lineWidth = 2;
+      for (let r = 0; r < 3; r++) {
+        const sy = t.y + 14 + r * 9;
+        ctx.beginPath();
+        ctx.moveTo(740 + i * 24 + r * 40, sy);
+        ctx.lineTo(910 + i * 18 + r * 55, sy - 3);
+        ctx.stroke();
+      }
+    }
+
+    // Left hillside paddy terraces peeking above the reservoir
+    const leftTerraces = [
+      { y: 315, h: 36, color: "#285130", rim: "#427a43" },
+      { y: 348, h: 42, color: "#214629", rim: "#366839" },
+    ];
+    for (const t of leftTerraces) {
+      ctx.fillStyle = t.color;
+      ctx.beginPath();
+      ctx.moveTo(0, t.y - 4);
+      ctx.bezierCurveTo(180, t.y + 14, 410, t.y - 10, 610, t.y + 12);
+      ctx.lineTo(610, t.y + t.h + 25);
+      ctx.lineTo(0, t.y + t.h + 25);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = t.rim;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(0, t.y - 4);
+      ctx.bezierCurveTo(180, t.y + 14, 410, t.y - 10, 610, t.y + 12);
+      ctx.stroke();
+    }
+  }
+
+  function renderPalmTree(x, baseY, height, swayPhase) {
+    const sway = Math.sin(state.time * 1.9 + swayPhase) * 6 * state.rainIntensity;
+    const topX = x + sway;
+    const topY = baseY - height;
+
+    ctx.save();
+    // Curved trunk
+    ctx.strokeStyle = "#16201c";
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x, baseY);
+    ctx.quadraticCurveTo(x + sway * 0.4 - 6, baseY - height * 0.55, topX, topY);
+    ctx.stroke();
+
+    // Fronds blowing slightly with monsoon wind
+    const angles = [-2.5, -2.0, -1.4, -0.7, -0.25, 0.2];
+    ctx.strokeStyle = "#1c3326";
+    ctx.lineWidth = 4;
+    for (const a of angles) {
+      const fx = topX + Math.cos(a) * 32 - 6 * state.rainIntensity;
+      const fy = topY + Math.sin(a) * 20 + 6;
+      ctx.beginPath();
+      ctx.moveTo(topX, topY);
+      ctx.quadraticCurveTo(
+        topX + Math.cos(a) * 18,
+        topY + Math.sin(a) * 12 - 6,
+        fx,
+        fy
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function renderMonsoonScenery() {
+    // Distant hillside huts near the downstream terrace
+    const huts = [
+      { x: 960, y: 368, w: 34, h: 18 },
+      { x: 1010, y: 374, w: 28, h: 15 },
+      { x: 1125, y: 356, w: 36, h: 19 },
+    ];
+    for (const hut of huts) {
+      ctx.fillStyle = "#263136";
+      ctx.fillRect(hut.x, hut.y, hut.w, hut.h);
+      // Sloped terracotta-dark roof
+      ctx.fillStyle = "#4d2f28";
+      ctx.beginPath();
+      ctx.moveTo(hut.x - 5, hut.y + 2);
+      ctx.lineTo(hut.x + hut.w / 2, hut.y - 12);
+      ctx.lineTo(hut.x + hut.w + 5, hut.y + 2);
+      ctx.closePath();
+      ctx.fill();
+      // Warm lantern window glow
+      ctx.fillStyle = "rgba(255, 205, 105, 0.8)";
+      ctx.fillRect(hut.x + hut.w * 0.42, hut.y + 6, 5, 5);
+    }
+
+    // Swaying monsoon palm silhouettes
+    renderPalmTree(820, 386, 68, 0.2);
+    renderPalmTree(855, 390, 54, 1.4);
+    renderPalmTree(1185, 368, 72, 2.3);
+    renderPalmTree(1225, 372, 58, 3.1);
+    renderPalmTree(95, 344, 64, 0.9);
+    renderPalmTree(135, 348, 50, 2.1);
+  }
+
+  function renderSky() {
+    const grad = ctx.createLinearGradient(0, 0, 0, SCREEN.height);
+    grad.addColorStop(0, "#101b26");
+    grad.addColorStop(0.32, "#1f3344");
+    grad.addColorStop(0.62, "#243b46");
+    grad.addColorStop(1, "#0f1821");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, SCREEN.width, SCREEN.height);
+
+    // Back storm clouds
+    for (const cloud of state.clouds) {
+      if (cloud.layer === 0) drawCloudCluster(cloud);
+    }
+
+    renderMountains();
+
+    // Front lower storm clouds drifting across peaks
+    for (const cloud of state.clouds) {
+      if (cloud.layer === 1) drawCloudCluster(cloud);
+    }
+
+    renderPaddyFields();
+    renderMonsoonScenery();
   }
 
   function renderRain() {
@@ -399,7 +590,7 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 2: Canvas Setup  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 3: 2D Background Design  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
