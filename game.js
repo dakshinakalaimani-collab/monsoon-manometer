@@ -457,19 +457,19 @@
     state.gateA += (state.targetGateA - state.gateA) * Math.min(1, inertia * dt);
     state.gateB += (state.targetGateB - state.gateB) * Math.min(1, inertia * dt);
 
-    // Varying monsoon rain intensity
-    state.rainIntensity = 0.42 + Math.sin(state.time * 0.35) * 0.16;
+    // Continuously rising monsoon rain intensity (gentle storm surge wave)
+    state.rainIntensity = 0.72 + Math.sin(state.time * 0.45) * 0.18;
 
     // Calculate hydrostatic pressure & bidirectional ΔP between linked tanks
     computePressures();
 
-    // Coupled inflow/outflow equalization across the 3 linked tanks
-    const rainInflow = 0.045 * state.rainIntensity;
-    const valleyDrain = 0.02 + state.lowerLevel * 0.032;
+    // Continuously rising inflow pushes tank levels upward unless relieved by sluice gates
+    const rainInflow = 0.068 * state.rainIntensity;
+    const valleyDrain = 0.018 + state.lowerLevel * 0.024;
 
-    state.upperLevel = Math.max(0.1, Math.min(0.95, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
-    state.midLevel = Math.max(0.1, Math.min(0.94, state.midLevel + (state.pressure.flowA * 1.1 - state.pressure.flowB) * dt));
-    state.lowerLevel = Math.max(0.1, Math.min(0.92, state.lowerLevel + (state.pressure.flowB * 1.05 - valleyDrain) * dt));
+    state.upperLevel = Math.max(0.08, Math.min(1, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
+    state.midLevel = Math.max(0.08, Math.min(1, state.midLevel + (state.pressure.flowA * 1.12 - state.pressure.flowB) * dt));
+    state.lowerLevel = Math.max(0.08, Math.min(1, state.lowerLevel + (state.pressure.flowB * 1.05 - valleyDrain) * dt));
 
     // Sync compatibility fields
     state.reservoirLevel = state.upperLevel;
@@ -912,6 +912,71 @@
 
     // Rain splash ripples on all three animated water surfaces
     renderWaterRipples(upperSurfaceY, midSurfaceY, lowerSurfaceY);
+
+    // Vertical sight-glass water level indicators for each tank (Phase 10)
+    renderTankLevelGauge(34, 368, 178, state.upperLevel, "LVL");
+    renderTankLevelGauge(526, 434, 128, state.midLevel, "LVL");
+    renderTankLevelGauge(924, 466, 110, state.lowerLevel, "LVL");
+  }
+
+  function renderTankLevelGauge(x, topY, height, level, label) {
+    const w = 14;
+    const pct = Math.round(level * 100);
+    const isDanger = level >= 0.88;
+    const isWarn = !isDanger && level >= 0.72;
+    const fillColor = isDanger ? "#e05a47" : isWarn ? "#e6b84c" : "#4cd98e";
+    const fillH = Math.max(2, Math.min(1, level) * (height - 4));
+
+    ctx.save();
+    // Sight-glass backing
+    ctx.fillStyle = "rgba(10, 16, 22, 0.8)";
+    ctx.strokeStyle = isDanger ? "#e05a47" : "rgba(196, 164, 98, 0.65)";
+    ctx.lineWidth = isDanger ? 2 : 1.4;
+    ctx.beginPath();
+    ctx.roundRect(x, topY, w, height, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Live water fill inside gauge
+    ctx.fillStyle = fillColor;
+    ctx.beginPath();
+    ctx.roundRect(x + 2, topY + height - 2 - fillH, w - 4, fillH, 2);
+    ctx.fill();
+
+    // Warning & danger tick lines
+    const dangerY = topY + height * 0.12;
+    const warnY = topY + height * 0.28;
+    ctx.strokeStyle = "rgba(224, 90, 71, 0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x - 2, dangerY);
+    ctx.lineTo(x + w + 2, dangerY);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(230, 184, 76, 0.75)";
+    ctx.beginPath();
+    ctx.moveTo(x - 2, warnY);
+    ctx.lineTo(x + w + 2, warnY);
+    ctx.stroke();
+
+    // Percentage tag
+    ctx.fillStyle = isDanger ? "#ff8270" : "#e6eef5";
+    ctx.font = "700 10px 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`${pct}%`, x + w + 6, topY + height - fillH + 4);
+
+    // Subtle label & pulsing overflow warning
+    ctx.fillStyle = "rgba(230, 210, 158, 0.85)";
+    ctx.font = "600 9px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(label, x + w / 2, topY - 5);
+
+    if (isDanger && Math.sin(state.time * 10) > 0) {
+      ctx.fillStyle = "#e05a47";
+      ctx.font = "700 10px 'Segoe UI', sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText("OVERFLOW!", x + w + 6, topY + 10);
+    }
+    ctx.restore();
   }
 
   function renderSluiceGateSprite(x, frameY, liftFraction) {
@@ -1260,7 +1325,7 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 9: Player Controls  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 10: Water Level System  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
