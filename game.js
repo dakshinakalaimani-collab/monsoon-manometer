@@ -27,7 +27,16 @@
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
 
-  // Runtime state for Phase 2 rendering system
+  // Hydrostatic physics constants (P = ρ · g · h)
+  const PHYSICS = {
+    rho: 1000, // water density (kg/m³)
+    g: 9.81, // gravity (m/s²)
+    upperMaxHead: 12.0, // meters
+    midMaxHead: 9.0, // meters
+    lowerMaxHead: 7.0, // meters
+  };
+
+  // Runtime state for Phase 7 pressure calculation system
   const state = {
     time: 0,
     dt: 0,
@@ -35,13 +44,22 @@
     fpsTimer: 0,
     fpsFrames: 0,
     dpr: 1,
-    reservoirLevel: 0.62, // mirrored from upperLevel for manometer
+    reservoirLevel: 0.62, // mirrored from upperLevel for compatibility
     upperLevel: 0.62,
     midLevel: 0.44,
     lowerLevel: 0.28,
     gateA: 0.45,
     gateB: 0.35,
     basinLevel: 0.28, // mirrored from lowerLevel
+    pressure: {
+      upper: 0, // kPa
+      mid: 0, // kPa
+      lower: 0, // kPa
+      diffAB: 0, // Upper - Mid (kPa)
+      diffBC: 0, // Mid - Lower (kPa)
+      flowA: 0, // normalized flow rate
+      flowB: 0, // normalized flow rate
+    },
     rainIntensity: 0.65,
     raindrops: [],
     clouds: [],
@@ -250,37 +268,63 @@
     );
   }
 
+  // --- Pressure Calculation System (Phase 7: P = ρ·g·h, ΔP across linked tanks) ---
+  function computePressures() {
+    const hUpper = state.upperLevel * PHYSICS.upperMaxHead;
+    const hMid = state.midLevel * PHYSICS.midMaxHead;
+    const hLower = state.lowerLevel * PHYSICS.lowerMaxHead;
+
+    const pUpper = (PHYSICS.rho * PHYSICS.g * hUpper) / 1000; // kPa
+    const pMid = (PHYSICS.rho * PHYSICS.g * hMid) / 1000; // kPa
+    const pLower = (PHYSICS.rho * PHYSICS.g * hLower) / 1000; // kPa
+
+    const diffAB = pUpper - pMid; // driving Gate A
+    const diffBC = pMid - pLower; // driving Gate B
+
+    // Torricelli-style flow velocity proportional to sqrt(ΔP)
+    const flowA = diffAB > 0 ? state.gateA * 0.024 * Math.sqrt(diffAB) : 0;
+    const flowB = diffBC > 0 ? state.gateB * 0.024 * Math.sqrt(diffBC) : 0;
+
+    state.pressure.upper = pUpper;
+    state.pressure.mid = pMid;
+    state.pressure.lower = pLower;
+    state.pressure.diffAB = diffAB;
+    state.pressure.diffBC = diffBC;
+    state.pressure.flowA = flowA;
+    state.pressure.flowB = flowB;
+  }
+
   // --- Update Loop ---
   function update(dt) {
     state.time += dt;
     state.dt = dt;
 
-    // Gentle animated gate cycle so changing tank levels & channel flow are visible
+    // Gentle animated gate cycle so changing tank levels & ΔP are visible
     state.gateA = 0.42 + Math.sin(state.time * 0.55) * 0.28;
     state.gateB = 0.36 + Math.cos(state.time * 0.48) * 0.22;
 
     // Varying monsoon rain intensity
     state.rainIntensity = 0.58 + Math.sin(state.time * 0.35) * 0.22;
 
-    // Coupled inflow/outflow simulation across the 3 linked tanks
-    const rainInflow = 0.085 * state.rainIntensity;
-    const headA = Math.max(0.02, state.upperLevel - state.midLevel * 0.45);
-    const flowA = state.gateA * 0.145 * headA;
-    const headB = Math.max(0.02, state.midLevel - state.lowerLevel * 0.45);
-    const flowB = state.gateB * 0.135 * headB;
-    const valleyDrain = 0.042 + state.lowerLevel * 0.045;
+    // Calculate hydrostatic pressure & pressure differentials between linked tanks
+    computePressures();
 
-    state.upperLevel = Math.max(0.14, Math.min(0.95, state.upperLevel + (rainInflow - flowA) * dt));
-    state.midLevel = Math.max(0.12, Math.min(0.92, state.midLevel + (flowA * 1.15 - flowB) * dt));
-    state.lowerLevel = Math.max(0.1, Math.min(0.9, state.lowerLevel + (flowB * 1.08 - valleyDrain) * dt));
+    // Coupled inflow/outflow simulation driven by ΔP across Gate A and Gate B
+    const rainInflow = 0.082 * state.rainIntensity;
+    const valleyDrain = 0.036 + state.lowerLevel * 0.045;
 
-    // Sync manometer & compatibility fields
+    state.upperLevel = Math.max(0.14, Math.min(0.95, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
+    state.midLevel = Math.max(0.12, Math.min(0.92, state.midLevel + (state.pressure.flowA * 1.15 - state.pressure.flowB) * dt));
+    state.lowerLevel = Math.max(0.1, Math.min(0.9, state.lowerLevel + (state.pressure.flowB * 1.08 - valleyDrain) * dt));
+
+    // Sync compatibility fields
     state.reservoirLevel = state.upperLevel;
     state.basinLevel = state.lowerLevel;
 
-    // Advance flowing water particles inside both channels
+    // Advance flowing water particles inside both channels proportional to ΔP flow
     for (const p of state.flowParticles) {
-      const speed = p.channel === 0 ? 0.55 + flowA * 9 : 0.5 + flowB * 9;
+      const f = p.channel === 0 ? state.pressure.flowA : state.pressure.flowB;
+      const speed = 0.35 + f * 10;
       p.t += speed * dt;
       if (p.t > 1) p.t -= 1;
     }
@@ -816,19 +860,20 @@
     const w = 188;
     const h = 258;
 
-    // Pressure derived from reservoir level (0..1 -> 0..100 kPa head)
-    const p = Math.max(0.05, Math.min(0.98, state.reservoirLevel));
-    const deltaNorm = (p - 0.5) * 2; // -1..1
+    // Pressure difference ΔP driven by Upper Tank minus Mid Terrace Tank
+    const diffAB = state.pressure.diffAB;
+    const deltaNorm = Math.max(-1, Math.min(1, diffAB / 60)); // normalized -60..60 kPa
     const baseMidY = y + 132;
     const maxShift = 58;
 
     // Opposite displacement of the two water columns
     const leftTop = baseMidY + deltaNorm * maxShift;
     const rightTop = baseMidY - deltaNorm * maxShift;
-    const kPa = Math.round(p * 120);
-    const isCritical = p > 0.78;
-    const isWarning = !isCritical && p > 0.62;
-    const statusLabel = isCritical ? "CRITICAL" : isWarning ? "WARNING" : "SAFE";
+    const kPa = Math.round(diffAB);
+    const absNorm = Math.min(1, Math.abs(diffAB) / 60);
+    const isCritical = absNorm > 0.72;
+    const isWarning = !isCritical && absNorm > 0.45;
+    const statusLabel = isCritical ? "HIGH ΔP" : isWarning ? "RISING" : "BALANCED";
     const statusColor = isCritical ? "#e05a47" : isWarning ? "#e6b84c" : "#4cd98e";
 
     ctx.save();
@@ -981,8 +1026,35 @@
 
     ctx.fillStyle = "#e6eef5";
     ctx.textAlign = "right";
-    ctx.fillText(`${kPa} kPa`, x + w - 26, y + h - 21);
+    ctx.fillText(`ΔP ${kPa} kPa`, x + w - 26, y + h - 21);
 
+    ctx.restore();
+  }
+
+  function renderPressureBadges() {
+    const badges = [
+      { x: 466, y: 282, label: "ΔP A-B", value: `${state.pressure.diffAB.toFixed(1)} kPa` },
+      { x: 864, y: 342, label: "ΔP B-C", value: `${state.pressure.diffBC.toFixed(1)} kPa` },
+    ];
+    ctx.save();
+    for (const b of badges) {
+      ctx.fillStyle = "rgba(13, 20, 27, 0.86)";
+      ctx.strokeStyle = "rgba(196, 164, 98, 0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(b.x - 46, b.y - 14, 92, 28, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#e6d29e";
+      ctx.font = "600 9px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(b.label, b.x, b.y - 2);
+
+      ctx.fillStyle = "#e6eef5";
+      ctx.font = "700 10px 'Segoe UI', sans-serif";
+      ctx.fillText(b.value, b.x, b.y + 10);
+    }
     ctx.restore();
   }
 
@@ -1007,20 +1079,20 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 6: Water Animation  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 7: Pressure Calculation  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
 
-    // Bottom subtle labels with live changing tank levels
+    // Bottom subtle labels with live hydrostatic pressures
     ctx.fillStyle = "rgba(210, 226, 240, 0.72)";
     ctx.font = "600 12px 'Segoe UI', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(`UPPER TANK (${Math.round(state.upperLevel * 100)}%)`, 220, 648);
+    ctx.fillText(`UPPER (${Math.round(state.pressure.upper)} kPa)`, 220, 648);
     ctx.fillText(`GATE A (${Math.round(state.gateA * 100)}%)`, 466, 648);
-    ctx.fillText(`MID TANK (${Math.round(state.midLevel * 100)}%)`, 665, 648);
+    ctx.fillText(`MID (${Math.round(state.pressure.mid)} kPa)`, 665, 648);
     ctx.fillText(`GATE B (${Math.round(state.gateB * 100)}%)`, 864, 648);
-    ctx.fillText(`LOWER TANK (${Math.round(state.lowerLevel * 100)}%)`, 1085, 648);
+    ctx.fillText(`LOWER (${Math.round(state.pressure.lower)} kPa)`, 1085, 648);
     ctx.restore();
   }
 
@@ -1030,6 +1102,7 @@
     renderWater();
     renderTerrainAndDam();
     renderManometerFrame();
+    renderPressureBadges();
     renderHUD();
   }
 
