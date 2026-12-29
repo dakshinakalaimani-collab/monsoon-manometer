@@ -393,11 +393,29 @@
   function updateLevel1Objective(dt) {
     if (state.levelStatus !== "playing") return;
 
-    const eqReady = Math.abs(state.pressure.diffAB) <= 12 || state.columnsBalanced;
+    const isLevel2 = state.stage === "monsoon";
+    const abOk = Math.abs(state.pressure.diffAB) <= 12;
+    const bcOk = Math.abs(state.pressure.diffBC) <= 12;
+    const eqReady = isLevel2
+      ? abOk && bcOk && !state.jammedA && !state.jammedB
+      : (abOk || state.columnsBalanced) && !state.jammedA;
 
     if (state.jammedA || state.jammedB) {
-      state.guideText = "Step 1: Click the jammed wooden log to clear the sluice gate!";
-    } else if (Math.abs(state.pressure.diffAB) > 12) {
+      state.guideText = isLevel2
+        ? "Level 2: Clear jammed debris logs in BOTH lanes first!"
+        : "Step 1: Click the jammed wooden log to clear the sluice gate!";
+    } else if (isLevel2) {
+      if (!abOk && !bcOk) {
+        state.guideText = "Level 2: Dual Target — balance ΔP A-B (W/S) & ΔP B-C (I/K)!";
+      } else if (!abOk) {
+        state.guideText = "Level 2: ΔP B-C OK ✓ — now equalize ΔP A-B with Gate A (W/S)!";
+      } else if (!bcOk) {
+        state.guideText = "Level 2: ΔP A-B OK ✓ — now equalize ΔP B-C with Gate B (I/K)!";
+      } else {
+        const remain = Math.max(0, state.holdTarget - state.holdProgress);
+        state.guideText = `Level 2: Both targets balanced! Hold ${remain.toFixed(1)}s to win!`;
+      }
+    } else if (!abOk) {
       state.guideText = "Step 2: Drag Gate A up (or press W) to lower ΔP and equalize!";
     } else if (!state.columnsBalanced) {
       state.guideText = "Step 3: Press A/D or Spacebar to level both manometer columns!";
@@ -406,7 +424,7 @@
       state.guideText = `Step 4: Great balance! Hold steady for ${remain.toFixed(1)}s to finish Level 1.`;
     }
 
-    if (eqReady && !state.jammedA) {
+    if (eqReady) {
       state.holdProgress = Math.min(state.holdTarget, state.holdProgress + dt);
       if (state.holdProgress >= state.holdTarget) {
         state.levelStatus = "complete";
@@ -1268,6 +1286,13 @@
     renderChannelFlow(420, 536, 92, state.gateA, 0);
     renderChannelFlow(818, 558, 92, state.gateB, 1);
 
+    // Level 2 split-lane divider inside Channel B (dual parallel outflow lanes)
+    if (state.stage === "monsoon") {
+      ctx.fillStyle = "#5f6b75";
+      ctx.fillRect(818, 568, 92, 4);
+      renderChannelFlow(818, 548, 92, state.gateB * 0.85, 1);
+    }
+
     // Sprite-based Sluice Gates driven by live simulation apertures
     renderSluiceGateSprite(420, 432, state.gateA);
     renderSluiceGateSprite(818, 454, state.gateB);
@@ -1566,12 +1591,32 @@
     ctx.fillStyle = "rgba(210, 226, 240, 0.78)";
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
-    const stageName = state.stage === "beginner" ? "BEGINNER STAGE" : "MONSOON STAGE";
+    const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (SPLIT LANES)";
     ctx.fillText(
-      `Phase 14: ${stageName}  •  1/2: Stage  •  ${state.fps} FPS`,
+      `Phase 15: ${stageName}  •  1/2: Switch  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
+
+    // Dual Pressure Target Tracker pill in Level 2
+    if (state.stage === "monsoon" && state.levelStatus === "playing") {
+      const abOk = Math.abs(state.pressure.diffAB) <= 12;
+      const bcOk = Math.abs(state.pressure.diffBC) <= 12;
+      ctx.fillStyle = "rgba(13, 22, 30, 0.88)";
+      ctx.strokeStyle = abOk && bcOk ? "#4cd98e" : "rgba(196, 164, 98, 0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(260, 90, 214, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = "700 10px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = abOk ? "#4cd98e" : "#e6b84c";
+      ctx.fillText(`ΔP A-B: ${abOk ? "✓" : "…"}`, 314, 105);
+      ctx.fillStyle = bcOk ? "#4cd98e" : "#e6b84c";
+      ctx.fillText(`ΔP B-C: ${bcOk ? "✓" : "…"}`, 418, 105);
+    }
 
     // Guided instruction banner (bottom-left above controls)
     if (state.guideText && state.levelStatus === "playing") {
@@ -1619,7 +1664,11 @@
       ctx.fillStyle = "#4cd98e";
       ctx.font = "700 28px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("LEVEL 1 COMPLETE!", SCREEN.width / 2, SCREEN.height / 2 - 28);
+      ctx.fillText(
+        state.stage === "monsoon" ? "LEVEL 2 COMPLETE!" : "LEVEL 1 COMPLETE!",
+        SCREEN.width / 2,
+        SCREEN.height / 2 - 28
+      );
 
       ctx.fillStyle = "#e6eef5";
       ctx.font = "500 15px 'Segoe UI', sans-serif";
