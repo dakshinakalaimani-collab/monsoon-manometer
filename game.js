@@ -62,6 +62,10 @@
     submergeTimer: 10.0, // counts down every 10s to trigger lower lever submergence
     submergeStage: 0, // 0..4 progressive flood level on lower control levers
     submergePulse: 0,
+    debris: [], // floating monsoon log hazards
+    jammedA: false,
+    jammedB: false,
+    activeHazards: [],
     keys: {},
     basinLevel: 0.28, // mirrored from lowerLevel
     pressure: {
@@ -255,6 +259,28 @@
       offsetY: (Math.random() - 0.5) * 10,
       size: 1.8 + Math.random() * 2.2,
     }));
+
+    // Floating monsoon debris logs for Phase 12 collision & hazard detection
+    spawnDebris();
+  }
+
+  function spawnDebris() {
+    state.debris = [
+      { id: 1, tank: 0, x: 180, y: 420, w: 38, h: 12, vx: 22, jammed: false },
+      { id: 2, tank: 1, x: 610, y: 470, w: 36, h: 12, vx: 18, jammed: false },
+    ];
+    state.jammedA = false;
+    state.jammedB = false;
+  }
+
+  // 2D AABB sprite collision helper
+  function rectsOverlap(a, b) {
+    return (
+      a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y
+    );
   }
 
   // Keep canvas crisp on high-DPI screens while preserving logical 1280x720 space
@@ -295,11 +321,13 @@
     const diffBC = pMid - pLower; // driving Gate B
 
     // Bidirectional Torricelli-style equalization flow driven by ΔP
-    // Flows from higher pressure tank to lower pressure tank until ΔP -> 0
+    // Jammed debris reduces effective gate outflow to 25%
+    const jamFactorA = state.jammedA ? 0.25 : 1.0;
+    const jamFactorB = state.jammedB ? 0.25 : 1.0;
     const signAB = diffAB >= 0 ? 1 : -1;
     const signBC = diffBC >= 0 ? 1 : -1;
-    const flowA = signAB * state.gateA * 0.028 * Math.sqrt(Math.abs(diffAB));
-    const flowB = signBC * state.gateB * 0.028 * Math.sqrt(Math.abs(diffBC));
+    const flowA = signAB * state.gateA * jamFactorA * 0.028 * Math.sqrt(Math.abs(diffAB));
+    const flowB = signBC * state.gateB * jamFactorB * 0.028 * Math.sqrt(Math.abs(diffBC));
 
     state.equalizedAB = Math.abs(diffAB) <= 1.5;
     state.equalizedBC = Math.abs(diffBC) <= 1.5;
@@ -352,6 +380,7 @@
         state.submergeTimer = 10.0;
         state.submergeStage = 0;
         state.submergePulse = 0;
+        spawnDebris();
       }
       if (k === " ") {
         // Spacebar snaps manometer balance trim to zero out the columns
@@ -364,6 +393,15 @@
 
     canvas.addEventListener("pointerdown", (e) => {
       const { x: cx, y: cy } = getCanvasCoords(e);
+
+      // Click floating/jammed debris log to clear hazard (Phase 12)
+      for (const d of state.debris) {
+        if (cx >= d.x - 8 && cx <= d.x + d.w + 8 && cy >= d.y - 10 && cy <= d.y + d.h + 10) {
+          d.jammed = false;
+          d.x = d.tank === 0 ? 90 + Math.random() * 140 : 545 + Math.random() * 110;
+          return;
+        }
+      }
 
       // Interactive Manometer column balancing (click left P1 or right P2 column)
       if (cx >= 44 && cx <= 232 && cy >= 78 && cy <= 336) {
@@ -495,6 +533,54 @@
     // Sync compatibility fields
     state.reservoirLevel = state.upperLevel;
     state.basinLevel = state.lowerLevel;
+
+    // --- Phase 12: Debris Sprite Collisions, Water Boundaries & Hazard Detection ---
+    const upperSurfY = 560 - state.upperLevel * 205;
+    const midSurfY = 575 - state.midLevel * 145;
+    const gateAHitbox = { x: 420, y: 432, w: 92, h: 130 };
+    const gateBHitbox = { x: 818, y: 454, w: 92, h: 130 };
+
+    state.jammedA = false;
+    state.jammedB = false;
+
+    for (const d of state.debris) {
+      const isUpper = d.tank === 0;
+      const minX = isUpper ? 24 : 516;
+      const maxX = isUpper ? 420 : 818;
+      const surfY = isUpper ? upperSurfY : midSurfY;
+      const flow = isUpper ? state.pressure.flowA : state.pressure.flowB;
+
+      // Ride water surface boundary with subtle bobbing
+      d.y = surfY - d.h * 0.45 + Math.sin(state.time * 3.2 + d.id) * 2.5;
+
+      if (!d.jammed) {
+        d.x += (d.vx * 0.45 + flow * 95) * dt;
+        // Bounce safely off left tank wall boundary
+        if (d.x < minX) {
+          d.x = minX;
+          d.vx = Math.abs(d.vx);
+        }
+      }
+
+      // Check AABB collision against respective sluice gate sprite
+      const gateBox = isUpper ? gateAHitbox : gateBHitbox;
+      if (rectsOverlap(d, gateBox)) {
+        d.x = maxX - d.w + 4;
+        d.jammed = true;
+      }
+
+      if (d.jammed && isUpper) state.jammedA = true;
+      if (d.jammed && !isUpper) state.jammedB = true;
+    }
+
+    // Aggregate active hazards for HUD warning readout
+    state.activeHazards = [];
+    if (state.upperLevel >= 0.88) state.activeHazards.push("UPPER OVERFLOW");
+    if (state.midLevel >= 0.88) state.activeHazards.push("MID OVERFLOW");
+    if (state.lowerLevel >= 0.88) state.activeHazards.push("LOWER OVERFLOW");
+    if (state.jammedA) state.activeHazards.push("GATE A JAMMED");
+    if (state.jammedB) state.activeHazards.push("GATE B JAMMED");
+    if (Math.abs(state.pressure.diffAB) > 45) state.activeHazards.push("HIGH ΔP");
 
     // Advance flowing water particles bidirectionally based on ΔP sign
     for (const p of state.flowParticles) {
@@ -934,10 +1020,43 @@
     // Rain splash ripples on all three animated water surfaces
     renderWaterRipples(upperSurfaceY, midSurfaceY, lowerSurfaceY);
 
+    // Floating debris log sprites (Phase 12)
+    renderDebris();
+
     // Vertical sight-glass water level indicators for each tank (Phase 10)
     renderTankLevelGauge(34, 368, 178, state.upperLevel, "LVL");
     renderTankLevelGauge(526, 434, 128, state.midLevel, "LVL");
     renderTankLevelGauge(924, 466, 110, state.lowerLevel, "LVL");
+  }
+
+  function renderDebris() {
+    ctx.save();
+    for (const d of state.debris) {
+      // Wooden log body
+      ctx.fillStyle = d.jammed ? "#6e3424" : "#5c3d28";
+      ctx.strokeStyle = d.jammed ? "#ff6b57" : "#2e1c11";
+      ctx.lineWidth = d.jammed ? 2 : 1.2;
+      ctx.beginPath();
+      ctx.roundRect(d.x, d.y, d.w, d.h, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bark grain stripe
+      ctx.strokeStyle = "rgba(255, 220, 180, 0.25)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(d.x + 6, d.y + 4);
+      ctx.lineTo(d.x + d.w - 6, d.y + 4);
+      ctx.stroke();
+
+      if (d.jammed && Math.sin(state.time * 10) > -0.2) {
+        ctx.fillStyle = "#ff6b57";
+        ctx.font = "700 10px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("JAMMED! (CLICK)", d.x + d.w / 2 - 12, d.y - 6);
+      }
+    }
+    ctx.restore();
   }
 
   function renderTankLevelGauge(x, topY, height, level, label) {
@@ -1376,10 +1495,26 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 11: Timer & Submerging  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 12: Collision & Hazards  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
+
+    // Compact hazard status badge (top-right under header)
+    if (state.activeHazards.length > 0) {
+      const msg = `⚠ ${state.activeHazards[0]}`;
+      ctx.fillStyle = "rgba(115, 28, 22, 0.9)";
+      ctx.strokeStyle = "#ff6b57";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(SCREEN.width - 210, 58, 190, 26, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffd2cb";
+      ctx.font = "700 11px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(msg, SCREEN.width - 115, 75);
+    }
 
     // Top-center 10-second submerge countdown badge
     const urgent = state.submergeTimer <= 3.0 || state.submergePulse > 0;
