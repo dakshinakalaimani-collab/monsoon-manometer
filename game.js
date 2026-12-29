@@ -57,6 +57,8 @@
     equalizedBC: false,
     manometerTrim: 0, // player fine-tuning trim (-40..40 kPa) to balance P1 & P2 columns
     columnsBalanced: false,
+    draggingGate: null, // "A" | "B" | null
+    hoverGate: null, // "A" | "B" | null
     keys: {},
     basinLevel: 0.28, // mirrored from lowerLevel
     pressure: {
@@ -308,7 +310,30 @@
     state.pressure.flowB = flowB;
   }
 
-  // --- Interactive Gate Controls (Phase 8) ---
+  function getCanvasCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * SCREEN.width,
+      y: ((e.clientY - rect.top) / rect.height) * SCREEN.height,
+    };
+  }
+
+  function hitTestGate(cx, cy) {
+    if (cx >= 404 && cx <= 528 && cy >= 375 && cy <= 580) return "A";
+    if (cx >= 802 && cx <= 926 && cy >= 395 && cy <= 600) return "B";
+    return null;
+  }
+
+  function applyGateDrag(gate, cy) {
+    const topY = gate === "A" ? 402 : 424;
+    const bottomY = gate === "A" ? 512 : 534;
+    const frac = Math.max(0, Math.min(1, 1 - (cy - topY) / (bottomY - topY)));
+    state.autoEqualize = false;
+    if (gate === "A") state.targetGateA = frac;
+    else state.targetGateB = frac;
+  }
+
+  // --- Interactive Gate & Lever Controls (Phase 9) ---
   function setupControls() {
     window.addEventListener("keydown", (e) => {
       const k = e.key.toLowerCase();
@@ -332,9 +357,7 @@
     });
 
     canvas.addEventListener("pointerdown", (e) => {
-      const rect = canvas.getBoundingClientRect();
-      const cx = ((e.clientX - rect.left) / rect.width) * SCREEN.width;
-      const cy = ((e.clientY - rect.top) / rect.height) * SCREEN.height;
+      const { x: cx, y: cy } = getCanvasCoords(e);
 
       // Interactive Manometer column balancing (click left P1 or right P2 column)
       if (cx >= 44 && cx <= 232 && cy >= 78 && cy <= 336) {
@@ -346,17 +369,49 @@
         return;
       }
 
-      // Toggle Gate A (x: 420..512, y: 400..570)
-      if (cx >= 412 && cx <= 520 && cy >= 390 && cy <= 580) {
-        state.autoEqualize = false;
-        state.targetGateA = state.targetGateA > 0.5 ? 0 : 1;
-      }
-      // Toggle Gate B (x: 818..910, y: 420..590)
-      if (cx >= 810 && cx <= 918 && cy >= 410 && cy <= 600) {
-        state.autoEqualize = false;
-        state.targetGateB = state.targetGateB > 0.5 ? 0 : 1;
+      // Grab sluice gate lever to drag up/down
+      const hit = hitTestGate(cx, cy);
+      if (hit) {
+        state.draggingGate = hit;
+        applyGateDrag(hit, cy);
       }
     });
+
+    window.addEventListener("pointermove", (e) => {
+      const { x: cx, y: cy } = getCanvasCoords(e);
+      if (state.draggingGate) {
+        applyGateDrag(state.draggingGate, cy);
+        canvas.style.cursor = "grabbing";
+        return;
+      }
+      const hit = hitTestGate(cx, cy);
+      state.hoverGate = hit;
+      canvas.style.cursor = hit ? "grab" : "pointer";
+    });
+
+    window.addEventListener("pointerup", () => {
+      state.draggingGate = null;
+      canvas.style.cursor = state.hoverGate ? "grab" : "pointer";
+    });
+
+    // Mouse wheel fine adjustment when hovering a gate lever
+    canvas.addEventListener(
+      "wheel",
+      (e) => {
+        const { x: cx, y: cy } = getCanvasCoords(e);
+        const hit = hitTestGate(cx, cy);
+        if (!hit) return;
+        e.preventDefault();
+        state.autoEqualize = false;
+        const delta = e.deltaY < 0 ? 0.08 : -0.08;
+        if (hit === "A") {
+          state.targetGateA = Math.max(0, Math.min(1, state.targetGateA + delta));
+        } else {
+          state.targetGateB = Math.max(0, Math.min(1, state.targetGateB + delta));
+        }
+      },
+      { passive: false }
+    );
   }
 
   // --- Update Loop ---
@@ -1205,7 +1260,7 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 8: Equalization Mechanism  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 9: Player Controls  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
@@ -1216,7 +1271,7 @@
     ctx.textAlign = "center";
     const autoTag = state.autoEqualize ? "ON" : "OFF";
     ctx.fillText(
-      `Gates: Click / W-S / I-K  •  Balance Columns: Click P₁/P₂ or A/D  •  Space: Level  •  E: Auto (${autoTag})  •  R: Reset`,
+      `Drag/Scroll Gates  •  W/S or ↑/↓: Gate A  •  I/K: Gate B  •  A/D or Click P₁/P₂: Balance  •  E: Auto (${autoTag})  •  R: Reset`,
       SCREEN.width / 2,
       686
     );
