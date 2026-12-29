@@ -35,12 +35,18 @@
     fpsTimer: 0,
     fpsFrames: 0,
     dpr: 1,
-    reservoirLevel: 0.58, // 0..1 normalized (placeholder breathing animation)
-    basinLevel: 0.28, // 0..1 normalized
+    reservoirLevel: 0.62, // mirrored from upperLevel for manometer
+    upperLevel: 0.62,
+    midLevel: 0.44,
+    lowerLevel: 0.28,
+    gateA: 0.45,
+    gateB: 0.35,
+    basinLevel: 0.28, // mirrored from lowerLevel
     rainIntensity: 0.65,
     raindrops: [],
     clouds: [],
     splashes: [],
+    flowParticles: [],
     mistOffset: 0,
     sprites: {},
   };
@@ -204,11 +210,19 @@
     ];
 
     state.splashes = Array.from({ length: 24 }, () => ({
-      x: Math.random() * SCREEN.width,
-      y: 420 + Math.random() * 170,
+      x: 30 + Math.random() * 1210,
+      y: 0,
       phase: Math.random() * Math.PI * 2,
       speed: 3 + Math.random() * 3,
       radius: 4 + Math.random() * 6,
+    }));
+
+    // Animated water droplets flowing through Channel A (x: 420..512) and Channel B (x: 818..910)
+    state.flowParticles = Array.from({ length: 36 }, (_, i) => ({
+      channel: i < 18 ? 0 : 1,
+      t: Math.random(), // 0..1 across channel length
+      offsetY: (Math.random() - 0.5) * 10,
+      size: 1.8 + Math.random() * 2.2,
     }));
   }
 
@@ -241,9 +255,35 @@
     state.time += dt;
     state.dt = dt;
 
-    // Gentle placeholder animation to verify live rendering loop
-    state.reservoirLevel = 0.56 + Math.sin(state.time * 0.8) * 0.06;
-    state.basinLevel = 0.27 + Math.sin(state.time * 0.8 - 0.9) * 0.04;
+    // Gentle animated gate cycle so changing tank levels & channel flow are visible
+    state.gateA = 0.42 + Math.sin(state.time * 0.55) * 0.28;
+    state.gateB = 0.36 + Math.cos(state.time * 0.48) * 0.22;
+
+    // Varying monsoon rain intensity
+    state.rainIntensity = 0.58 + Math.sin(state.time * 0.35) * 0.22;
+
+    // Coupled inflow/outflow simulation across the 3 linked tanks
+    const rainInflow = 0.085 * state.rainIntensity;
+    const headA = Math.max(0.02, state.upperLevel - state.midLevel * 0.45);
+    const flowA = state.gateA * 0.145 * headA;
+    const headB = Math.max(0.02, state.midLevel - state.lowerLevel * 0.45);
+    const flowB = state.gateB * 0.135 * headB;
+    const valleyDrain = 0.042 + state.lowerLevel * 0.045;
+
+    state.upperLevel = Math.max(0.14, Math.min(0.95, state.upperLevel + (rainInflow - flowA) * dt));
+    state.midLevel = Math.max(0.12, Math.min(0.92, state.midLevel + (flowA * 1.15 - flowB) * dt));
+    state.lowerLevel = Math.max(0.1, Math.min(0.9, state.lowerLevel + (flowB * 1.08 - valleyDrain) * dt));
+
+    // Sync manometer & compatibility fields
+    state.reservoirLevel = state.upperLevel;
+    state.basinLevel = state.lowerLevel;
+
+    // Advance flowing water particles inside both channels
+    for (const p of state.flowParticles) {
+      const speed = p.channel === 0 ? 0.55 + flowA * 9 : 0.5 + flowB * 9;
+      p.t += speed * dt;
+      if (p.t > 1) p.t -= 1;
+    }
 
     // Drift mist & clouds
     state.mistOffset = (state.mistOffset + 18 * dt) % SCREEN.width;
@@ -572,10 +612,67 @@
     ctx.restore();
   }
 
+  function renderWaterRipples(upperSurfaceY, midSurfaceY, lowerSurfaceY) {
+    ctx.save();
+    for (const s of state.splashes) {
+      const p = (s.phase % (Math.PI * 2)) / (Math.PI * 2);
+      const alpha = (1 - p) * 0.42;
+      if (alpha <= 0.02) continue;
+
+      let sy = null;
+      if (s.x > 26 && s.x < 414) sy = upperSurfaceY;
+      else if (s.x > 518 && s.x < 812) sy = midSurfaceY;
+      else if (s.x > 916 && s.x < 1254) sy = lowerSurfaceY;
+      if (sy === null) continue;
+
+      ctx.strokeStyle = `rgba(210, 242, 255, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(s.x, sy + 2, s.radius * (0.4 + p * 1.6), 2.2 * (0.4 + p * 0.9), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function renderChannelFlow(startX, y, length, gateOpen, channelIndex) {
+    if (gateOpen <= 0.04) return;
+    ctx.save();
+    // Moving stream base inside channel
+    const streamGrad = ctx.createLinearGradient(startX, y, startX + length, y);
+    streamGrad.addColorStop(0, "rgba(120, 218, 250, 0.85)");
+    streamGrad.addColorStop(0.5, "rgba(58, 165, 208, 0.9)");
+    streamGrad.addColorStop(1, "rgba(102, 208, 242, 0.82)");
+    ctx.fillStyle = streamGrad;
+    ctx.fillRect(startX, y + 6, length, 10 + gateOpen * 3);
+
+    // Animated foam streak lines
+    ctx.strokeStyle = "rgba(230, 248, 255, 0.65)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([12, 10]);
+    ctx.lineDashOffset = -state.time * (55 + gateOpen * 90);
+    ctx.beginPath();
+    ctx.moveTo(startX, y + 10);
+    ctx.lineTo(startX + length, y + 10);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Individual flowing water droplets/bubbles
+    ctx.fillStyle = "rgba(230, 250, 255, 0.82)";
+    for (const p of state.flowParticles) {
+      if (p.channel !== channelIndex) continue;
+      const px = startX + p.t * length;
+      const py = y + 11 + p.offsetY * 0.35;
+      ctx.beginPath();
+      ctx.arc(px, py, p.size * (0.6 + gateOpen * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function renderWater() {
     // Upper Reservoir Tank (left)
     const upperDepth = 205;
-    const upperSurfaceY = 560 - state.reservoirLevel * upperDepth;
+    const upperSurfaceY = 560 - state.upperLevel * upperDepth;
     renderWaterBody(
       20,
       400,
@@ -583,26 +680,25 @@
       560,
       "rgba(42, 134, 178, 0.88)",
       "rgba(16, 62, 92, 0.96)",
-      4,
-      2.5
+      4.5,
+      2.8
     );
 
     // Mid Terrace Tank (center)
-    const midLevel = 0.48 + Math.sin(state.time * 1.1 - 0.5) * 0.05;
-    const midSurfaceY = 575 - midLevel * 145;
+    const midSurfaceY = 575 - state.midLevel * 145;
     renderWaterBody(
       512,
       306,
       midSurfaceY,
       575,
-      "rgba(48, 148, 188, 0.85)",
+      "rgba(48, 148, 188, 0.86)",
       "rgba(18, 68, 96, 0.95)",
-      3,
-      3.1
+      3.5,
+      3.3
     );
 
     // Lower Valley Tank (right)
-    const lowerSurfaceY = 590 - state.basinLevel * 125;
+    const lowerSurfaceY = 590 - state.lowerLevel * 125;
     renderWaterBody(
       910,
       350,
@@ -610,9 +706,12 @@
       590,
       "rgba(56, 158, 196, 0.84)",
       "rgba(20, 72, 100, 0.95)",
-      2.5,
-      3.5
+      2.8,
+      3.6
     );
+
+    // Rain splash ripples on all three animated water surfaces
+    renderWaterRipples(upperSurfaceY, midSurfaceY, lowerSurfaceY);
   }
 
   function renderSluiceGateSprite(x, frameY, liftFraction) {
@@ -686,15 +785,15 @@
     drawTiledSprite(state.sprites.grassCap, 812, 364, 104, 16);
     drawTiledSprite(state.sprites.grassCap, 1252, 410, 28, 16);
 
-    // 3. Linked Water Channel Connectors (aqueduct sprites)
+    // 3. Linked Water Channel Connectors (aqueduct sprites) + animated flow
     drawTiledSprite(state.sprites.channelSegment, 420, 536, 92, 24);
     drawTiledSprite(state.sprites.channelSegment, 818, 558, 92, 24);
+    renderChannelFlow(420, 536, 92, state.gateA, 0);
+    renderChannelFlow(818, 558, 92, state.gateB, 1);
 
-    // 4. Sprite-based Sluice Gates (with gentle animated lift preview)
-    const gateALift = 0.42 + Math.sin(state.time * 1.1) * 0.16;
-    const gateBLift = 0.36 + Math.cos(state.time * 0.9) * 0.14;
-    renderSluiceGateSprite(420, 432, gateALift);
-    renderSluiceGateSprite(818, 454, gateBLift);
+    // 4. Sprite-based Sluice Gates driven by live simulation apertures
+    renderSluiceGateSprite(420, 432, state.gateA);
+    renderSluiceGateSprite(818, 454, state.gateB);
 
     // 5. Lower bedrock foundation
     const groundGrad = ctx.createLinearGradient(0, LAYOUT.groundY, 0, SCREEN.height);
@@ -908,20 +1007,20 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 5: U-Tube Manometer  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 6: Water Animation  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
 
-    // Bottom subtle labels for the 3 linked tanks & 2 sluice gates
-    ctx.fillStyle = "rgba(210, 226, 240, 0.62)";
+    // Bottom subtle labels with live changing tank levels
+    ctx.fillStyle = "rgba(210, 226, 240, 0.72)";
     ctx.font = "600 12px 'Segoe UI', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("UPPER TANK", 220, 648);
-    ctx.fillText("GATE A", 466, 648);
-    ctx.fillText("MID TERRACE TANK", 665, 648);
-    ctx.fillText("GATE B", 864, 648);
-    ctx.fillText("LOWER VALLEY TANK", 1085, 648);
+    ctx.fillText(`UPPER TANK (${Math.round(state.upperLevel * 100)}%)`, 220, 648);
+    ctx.fillText(`GATE A (${Math.round(state.gateA * 100)}%)`, 466, 648);
+    ctx.fillText(`MID TANK (${Math.round(state.midLevel * 100)}%)`, 665, 648);
+    ctx.fillText(`GATE B (${Math.round(state.gateB * 100)}%)`, 864, 648);
+    ctx.fillText(`LOWER TANK (${Math.round(state.lowerLevel * 100)}%)`, 1085, 648);
     ctx.restore();
   }
 
