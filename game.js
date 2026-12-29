@@ -1572,6 +1572,74 @@
     ctx.restore();
   }
 
+  function renderTelemetryHUD() {
+    const x = SCREEN.width - 238;
+    const y = 92;
+    const w = 218;
+    const h = 112;
+    const pctHold = Math.round((state.holdProgress / state.holdTarget) * 100);
+    const stageNum = state.stage === "beginner" ? "1/2" : "2/2";
+
+    ctx.save();
+    ctx.fillStyle = "rgba(12, 19, 26, 0.88)";
+    ctx.strokeStyle = state.activeHazards.length > 0 ? "#ff6b57" : "rgba(196, 164, 98, 0.65)";
+    ctx.lineWidth = state.activeHazards.length > 0 ? 2 : 1.4;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#e6d29e";
+    ctx.font = "700 10px 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`TELEMETRY  •  STAGE ${stageNum}`, x + 12, y + 18);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = state.holdProgress > 0 ? "#4cd98e" : "rgba(210, 226, 240, 0.72)";
+    ctx.fillText(`${pctHold}%`, x + w - 12, y + 18);
+
+    // Compact tank pressure & water level rows
+    const rows = [
+      { label: "UPR", lvl: state.upperLevel, kpa: Math.round(state.pressure.upper) },
+      { label: "MID", lvl: state.midLevel, kpa: Math.round(state.pressure.mid) },
+      { label: "LWR", lvl: state.lowerLevel, kpa: Math.round(state.pressure.lower) },
+    ];
+    rows.forEach((r, idx) => {
+      const ry = y + 38 + idx * 21;
+      const danger = r.lvl >= 0.88;
+      const warn = !danger && r.lvl >= 0.72;
+      ctx.fillStyle = "rgba(210, 226, 240, 0.82)";
+      ctx.font = "600 10px 'Segoe UI', sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(r.label, x + 12, ry);
+
+      // Mini water level bar
+      const bx = x + 46;
+      const bw = 78;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.fillRect(bx, ry - 8, bw, 9);
+      ctx.fillStyle = danger ? "#e05a47" : warn ? "#e6b84c" : "#4cd98e";
+      ctx.fillRect(bx, ry - 8, bw * Math.min(1, r.lvl), 9);
+
+      // Pressure & level readout
+      ctx.fillStyle = danger ? "#ff8270" : "#e6eef5";
+      ctx.textAlign = "right";
+      ctx.fillText(`${Math.round(r.lvl * 100)}% • ${r.kpa}kPa`, x + w - 12, ry);
+    });
+
+    // Warning summary line
+    ctx.textAlign = "left";
+    ctx.font = "700 10px 'Segoe UI', sans-serif";
+    if (state.activeHazards.length > 0) {
+      ctx.fillStyle = "#ff6b57";
+      ctx.fillText(`⚠ ${state.activeHazards.length} WARNING(S) ACTIVE`, x + 12, y + h - 10);
+    } else {
+      ctx.fillStyle = "#4cd98e";
+      ctx.fillText("● ALL SYSTEMS NOMINAL", x + 12, y + h - 10);
+    }
+    ctx.restore();
+  }
+
   function renderHUD() {
     ctx.save();
     // Top bar
@@ -1594,10 +1662,12 @@
     ctx.textAlign = "right";
     const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (ADVANCED)";
     ctx.fillText(
-      `Phase 16: ${stageName}  •  1/2: Switch  •  ${state.fps} FPS`,
+      `Phase 17: HUD & Feedback  •  ${stageName}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
+
+    renderTelemetryHUD();
 
     // Dual Pressure Target Tracker pill in Level 2 (tighter ±9 kPa tolerance)
     if (state.stage === "monsoon" && state.levelStatus === "playing") {
