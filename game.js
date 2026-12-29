@@ -59,6 +59,9 @@
     columnsBalanced: false,
     draggingGate: null, // "A" | "B" | null
     hoverGate: null, // "A" | "B" | null
+    submergeTimer: 10.0, // counts down every 10s to trigger lower lever submergence
+    submergeStage: 0, // 0..4 progressive flood level on lower control levers
+    submergePulse: 0,
     keys: {},
     basinLevel: 0.28, // mirrored from lowerLevel
     pressure: {
@@ -346,6 +349,9 @@
         state.midLevel = 0.34;
         state.lowerLevel = 0.22;
         state.manometerTrim = 0;
+        state.submergeTimer = 10.0;
+        state.submergeStage = 0;
+        state.submergePulse = 0;
       }
       if (k === " ") {
         // Spacebar snaps manometer balance trim to zero out the columns
@@ -453,15 +459,30 @@
     }
 
     // Smooth mechanical inertia moving actual gate aperture toward target
-    const inertia = 3.2;
-    state.gateA += (state.targetGateA - state.gateA) * Math.min(1, inertia * dt);
-    state.gateB += (state.targetGateB - state.gateB) * Math.min(1, inertia * dt);
+    // Gate B (lower lever) becomes sluggish when partially submerged
+    const inertiaA = 3.2;
+    const inertiaB = state.submergeStage >= 3 ? 0.9 : state.submergeStage >= 2 ? 1.7 : 3.2;
+    state.gateA += (state.targetGateA - state.gateA) * Math.min(1, inertiaA * dt);
+    state.gateB += (state.targetGateB - state.gateB) * Math.min(1, inertiaB * dt);
 
     // Continuously rising monsoon rain intensity (gentle storm surge wave)
     state.rainIntensity = 0.72 + Math.sin(state.time * 0.45) * 0.18;
 
     // Calculate hydrostatic pressure & bidirectional ΔP between linked tanks
     computePressures();
+
+    // --- Phase 11: 10-Second Timer & Lower Control Lever Submerging System ---
+    state.submergeTimer -= dt;
+    if (state.submergePulse > 0) state.submergePulse = Math.max(0, state.submergePulse - dt);
+    if (state.submergeTimer <= 0) {
+      state.submergeTimer = 10.0;
+      state.submergeStage = Math.min(4, state.submergeStage + 1);
+      state.submergePulse = 1.6;
+      // Each 10s surge pushes water higher toward the lower control levers
+      state.upperLevel = Math.min(1, state.upperLevel + 0.06);
+      state.midLevel = Math.min(1, state.midLevel + 0.08);
+      state.lowerLevel = Math.min(1, state.lowerLevel + 0.12);
+    }
 
     // Continuously rising inflow pushes tank levels upward unless relieved by sluice gates
     const rainInflow = 0.068 * state.rainIntensity;
@@ -1056,9 +1077,39 @@
     renderChannelFlow(420, 536, 92, state.gateA, 0);
     renderChannelFlow(818, 558, 92, state.gateB, 1);
 
-    // 4. Sprite-based Sluice Gates driven by live simulation apertures
+    // Sprite-based Sluice Gates driven by live simulation apertures
     renderSluiceGateSprite(420, 432, state.gateA);
     renderSluiceGateSprite(818, 454, state.gateB);
+
+    // Visual rising floodwater submerging the lower control lever (Gate B)
+    if (state.submergeStage > 0) {
+      const subH = 26 * state.submergeStage;
+      const subTop = 584 - subH;
+      const subGrad = ctx.createLinearGradient(0, subTop, 0, 584);
+      subGrad.addColorStop(0, "rgba(52, 162, 204, 0.58)");
+      subGrad.addColorStop(1, "rgba(18, 72, 102, 0.86)");
+      ctx.save();
+      ctx.fillStyle = subGrad;
+      ctx.fillRect(812, subTop, 104, subH);
+      ctx.strokeStyle = "rgba(195, 240, 255, 0.7)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(812, subTop);
+      ctx.lineTo(916, subTop);
+      ctx.stroke();
+
+      if (state.submergeStage >= 2) {
+        ctx.fillStyle = "#ff8270";
+        ctx.font = "700 10px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          state.submergeStage >= 3 ? "LEVER SUBMERGED" : "FLOODING LEVER",
+          864,
+          subTop - 6
+        );
+      }
+      ctx.restore();
+    }
 
     // 5. Lower bedrock foundation
     const groundGrad = ctx.createLinearGradient(0, LAYOUT.groundY, 0, SCREEN.height);
@@ -1325,9 +1376,28 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 10: Water Level System  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 11: Timer & Submerging  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
+    );
+
+    // Top-center 10-second submerge countdown badge
+    const urgent = state.submergeTimer <= 3.0 || state.submergePulse > 0;
+    ctx.fillStyle = urgent ? "rgba(110, 28, 22, 0.9)" : "rgba(18, 28, 38, 0.85)";
+    ctx.strokeStyle = urgent ? "#ff6b57" : "rgba(196, 164, 98, 0.65)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(SCREEN.width / 2 - 118, 9, 236, 30, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = urgent ? "#ffd2cb" : "#e6d29e";
+    ctx.font = "700 12px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      `SURGE IN ${state.submergeTimer.toFixed(1)}s  •  SUBMERGE ${state.submergeStage}/4`,
+      SCREEN.width / 2,
+      28
     );
 
     // Compact controls hint
