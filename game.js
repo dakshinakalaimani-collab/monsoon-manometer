@@ -379,15 +379,18 @@
 
   function resetGame() {
     const isCalm = state.stage === "beginner";
-    state.upperLevel = isCalm ? 0.68 : 0.78;
-    state.midLevel = isCalm ? 0.44 : 0.34;
-    state.lowerLevel = isCalm ? 0.30 : 0.22;
+    state.upperLevel = isCalm ? 0.62 : 0.68;
+    state.midLevel = isCalm ? 0.50 : 0.48;
+    state.lowerLevel = isCalm ? 0.42 : 0.34;
     state.targetGateA = isCalm ? 0.4 : 0.45;
     state.targetGateB = isCalm ? 0.35 : 0.35;
+    state.gateA = state.targetGateA;
+    state.gateB = state.targetGateB;
     state.manometerTrim = 0;
     state.submergeTimer = isCalm ? 15.0 : 7.5;
     state.submergeStage = isCalm ? 0 : 1; // Level 2 starts with lower lever partially submerged
     state.submergePulse = 0;
+    state.shakeTime = 0;
     state.levelStatus = "playing";
     state.failReason = "";
     state.holdProgress = 0;
@@ -396,6 +399,7 @@
     if (isCalm && state.debris.length > 0) {
       state.debris = [state.debris[0]]; // single gentle debris log in Beginner stage
     }
+    computePressures();
   }
 
   function updateLevel1Objective(dt) {
