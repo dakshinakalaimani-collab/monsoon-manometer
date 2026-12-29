@@ -42,7 +42,147 @@
     clouds: [],
     splashes: [],
     mistOffset: 0,
+    sprites: {},
   };
+
+  // --- Procedural Offscreen Sprite Builder (Phase 4) ---
+  function makeSprite(width, height, drawFn) {
+    const off = document.createElement("canvas");
+    off.width = width;
+    off.height = height;
+    const octx = off.getContext("2d");
+    drawFn(octx, width, height);
+    return off;
+  }
+
+  function createSprites() {
+    // 1. Stone masonry block sprite (for dam piers & terrace walls)
+    state.sprites.stoneBlock = makeSprite(64, 32, (octx, w, h) => {
+      const grad = octx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "#66717b");
+      grad.addColorStop(1, "#465059");
+      octx.fillStyle = grad;
+      octx.fillRect(0, 0, w, h);
+
+      // Mortar lines
+      octx.strokeStyle = "rgba(18, 25, 31, 0.55)";
+      octx.lineWidth = 2;
+      octx.strokeRect(1, 1, w - 2, h - 2);
+      octx.beginPath();
+      octx.moveTo(w / 2, 0);
+      octx.lineTo(w / 2, h / 2);
+      octx.moveTo(0, h / 2);
+      octx.lineTo(w, h / 2);
+      octx.moveTo(w * 0.25, h / 2);
+      octx.lineTo(w * 0.25, h);
+      octx.moveTo(w * 0.75, h / 2);
+      octx.lineTo(w * 0.75, h);
+      octx.stroke();
+
+      // Subtle bevel highlight
+      octx.strokeStyle = "rgba(210, 225, 238, 0.14)";
+      octx.lineWidth = 1;
+      octx.beginPath();
+      octx.moveTo(2, 2);
+      octx.lineTo(w - 2, 2);
+      octx.moveTo(2, h / 2 + 2);
+      octx.lineTo(w - 2, h / 2 + 2);
+      octx.stroke();
+    });
+
+    // 2. Mossy grass terrace cap sprite
+    state.sprites.grassCap = makeSprite(64, 16, (octx, w, h) => {
+      octx.fillStyle = "#3c7a42";
+      octx.fillRect(0, 0, w, 10);
+      octx.fillStyle = "#2b5930";
+      octx.fillRect(0, 10, w, h - 10);
+      // Blades / mossy fringe
+      octx.fillStyle = "#52a155";
+      for (let x = 2; x < w; x += 8) {
+        octx.fillRect(x, 0, 4, 4);
+      }
+      octx.fillStyle = "#234a27";
+      for (let x = 4; x < w; x += 12) {
+        octx.fillRect(x, 10, 6, 4);
+      }
+    });
+
+    // 3. Sluice gate frame housing sprite
+    state.sprites.sluiceFrame = makeSprite(92, 130, (octx, w, h) => {
+      // Side guide rails
+      octx.fillStyle = "#2a353e";
+      octx.fillRect(0, 0, 14, h);
+      octx.fillRect(w - 14, 0, 14, h);
+      // Top beam header
+      octx.fillStyle = "#384652";
+      octx.fillRect(0, 0, w, 18);
+
+      // Brass trim & bolts
+      octx.strokeStyle = "#c4a462";
+      octx.lineWidth = 2;
+      octx.strokeRect(1, 1, w - 2, h - 2);
+      octx.fillStyle = "#e0c27d";
+      const bolts = [
+        [7, 9],
+        [w - 7, 9],
+        [7, 45],
+        [w - 7, 45],
+        [7, 90],
+        [w - 7, 90],
+        [7, h - 9],
+        [w - 7, h - 9],
+      ];
+      for (const [bx, by] of bolts) {
+        octx.beginPath();
+        octx.arc(bx, by, 2.5, 0, Math.PI * 2);
+        octx.fill();
+      }
+    });
+
+    // 4. Sluice gate steel shutter plate sprite
+    state.sprites.sluicePlate = makeSprite(64, 86, (octx, w, h) => {
+      const grad = octx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, "#2f3d48");
+      grad.addColorStop(0.5, "#425361");
+      grad.addColorStop(1, "#2b3742");
+      octx.fillStyle = grad;
+      octx.fillRect(0, 0, w, h);
+
+      // Horizontal ribs
+      octx.fillStyle = "#1f2a33";
+      for (let y = 14; y < h; y += 20) {
+        octx.fillRect(0, y, w, 5);
+      }
+
+      // Diagonal hazard/brass accents
+      octx.strokeStyle = "#c4a462";
+      octx.lineWidth = 2;
+      octx.strokeRect(1, 1, w - 2, h - 2);
+
+      // Central lift bracket
+      octx.fillStyle = "#c4a462";
+      octx.fillRect(w / 2 - 10, 4, 20, 8);
+      octx.strokeStyle = "#e6d29e";
+      octx.beginPath();
+      octx.arc(w / 2, 0, 5, 0, Math.PI);
+      octx.stroke();
+    });
+
+    // 5. Stone water channel / aqueduct segment sprite
+    state.sprites.channelSegment = makeSprite(64, 24, (octx, w, h) => {
+      octx.fillStyle = "#48535c";
+      octx.fillRect(0, 0, w, h);
+      octx.fillStyle = "#22303c";
+      octx.fillRect(0, 4, w, h - 10);
+      octx.fillStyle = "rgba(180, 225, 245, 0.25)";
+      octx.fillRect(0, 6, w, 3);
+      octx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      octx.beginPath();
+      octx.moveTo(0, 1);
+      octx.lineTo(w, 1);
+      octx.stroke();
+    });
+  }
 
   function seedAtmosphere() {
     state.raindrops = Array.from({ length: 165 }, () => ({
@@ -417,84 +557,149 @@
     ctx.stroke();
   }
 
-  function renderWater() {
-    const resDepth = LAYOUT.groundY - (LAYOUT.damTop + 25);
-    const resSurfaceY = LAYOUT.groundY - state.reservoirLevel * resDepth;
+  function drawTiledSprite(sprite, x, y, width, height) {
+    const sw = sprite.width;
+    const sh = sprite.height;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    for (let ty = y; ty < y + height; ty += sh) {
+      for (let tx = x; tx < x + width; tx += sw) {
+        ctx.drawImage(sprite, tx, ty);
+      }
+    }
+    ctx.restore();
+  }
 
+  function renderWater() {
+    // Upper Reservoir Tank (left)
+    const upperDepth = 205;
+    const upperSurfaceY = 560 - state.reservoirLevel * upperDepth;
     renderWaterBody(
-      LAYOUT.reservoirLeft,
-      LAYOUT.reservoirRight,
-      resSurfaceY,
-      LAYOUT.groundY,
-      "rgba(42, 134, 178, 0.85)",
-      "rgba(16, 62, 92, 0.94)",
+      20,
+      400,
+      upperSurfaceY,
+      560,
+      "rgba(42, 134, 178, 0.88)",
+      "rgba(16, 62, 92, 0.96)",
       4,
-      2.6
+      2.5
     );
 
-    const basinDepth = 220;
-    const basinSurfaceY = LAYOUT.groundY - state.basinLevel * basinDepth;
-
+    // Mid Terrace Tank (center)
+    const midLevel = 0.48 + Math.sin(state.time * 1.1 - 0.5) * 0.05;
+    const midSurfaceY = 575 - midLevel * 145;
     renderWaterBody(
-      LAYOUT.basinLeft,
-      LAYOUT.basinRight - LAYOUT.basinLeft,
-      basinSurfaceY,
-      LAYOUT.groundY,
-      "rgba(52, 152, 190, 0.82)",
-      "rgba(18, 68, 96, 0.94)",
+      512,
+      306,
+      midSurfaceY,
+      575,
+      "rgba(48, 148, 188, 0.85)",
+      "rgba(18, 68, 96, 0.95)",
       3,
-      3.4
+      3.1
+    );
+
+    // Lower Valley Tank (right)
+    const lowerSurfaceY = 590 - state.basinLevel * 125;
+    renderWaterBody(
+      910,
+      350,
+      lowerSurfaceY,
+      590,
+      "rgba(56, 158, 196, 0.84)",
+      "rgba(20, 72, 100, 0.95)",
+      2.5,
+      3.5
     );
   }
 
-  function renderTerrainAndDam() {
-    // Stone masonry dam wall
-    const damGrad = ctx.createLinearGradient(LAYOUT.damX, 0, LAYOUT.damX + LAYOUT.damWidth, 0);
-    damGrad.addColorStop(0, "#4f5963");
-    damGrad.addColorStop(0.5, "#64707c");
-    damGrad.addColorStop(1, "#3f4852");
+  function renderSluiceGateSprite(x, frameY, liftFraction) {
+    const frameW = 92;
+    const frameH = 130;
+    const plateW = 64;
+    const plateH = 86;
+    const plateX = x + (frameW - plateW) / 2;
+    const plateY = frameY + frameH - plateH - liftFraction * 52;
 
-    ctx.fillStyle = damGrad;
-    ctx.fillRect(LAYOUT.damX, LAYOUT.damTop, LAYOUT.damWidth, LAYOUT.groundY - LAYOUT.damTop);
+    // Dark tunnel backing behind shutter
+    ctx.fillStyle = "#121b23";
+    ctx.fillRect(x + 12, frameY + 14, frameW - 24, frameH - 18);
 
-    // Subtle masonry lines
-    ctx.strokeStyle = "rgba(15, 22, 29, 0.35)";
-    ctx.lineWidth = 1.5;
-    for (let y = LAYOUT.damTop + 28; y < LAYOUT.groundY; y += 28) {
-      ctx.beginPath();
-      ctx.moveTo(LAYOUT.damX, y);
-      ctx.lineTo(LAYOUT.damX + LAYOUT.damWidth, y);
-      ctx.stroke();
+    // Animated flowing water jet beneath lifted gate
+    if (liftFraction > 0.06) {
+      const flowH = liftFraction * 44;
+      const flowGrad = ctx.createLinearGradient(0, frameY + frameH - flowH, 0, frameY + frameH);
+      flowGrad.addColorStop(0, "rgba(110, 210, 245, 0.9)");
+      flowGrad.addColorStop(1, "rgba(38, 130, 178, 0.7)");
+      ctx.fillStyle = flowGrad;
+      ctx.fillRect(plateX, frameY + frameH - flowH, plateW, flowH);
     }
 
-    // Dam crest cap
-    ctx.fillStyle = "#7a8590";
-    ctx.fillRect(LAYOUT.damX - 10, LAYOUT.damTop - 10, LAYOUT.damWidth + 20, 14);
+    // Screw rod connecting top beam to plate
+    ctx.fillStyle = "#9da8b0";
+    ctx.fillRect(x + frameW / 2 - 3, frameY - 22, 6, plateY - (frameY - 22) + 8);
 
-    // Sluice gate tunnel cutout
-    ctx.fillStyle = "#18232d";
-    ctx.fillRect(LAYOUT.damX, LAYOUT.gateY, LAYOUT.gateWidth, LAYOUT.gateHeight);
+    // Sprite: Sluice shutter plate
+    ctx.drawImage(state.sprites.sluicePlate, plateX, plateY, plateW, plateH);
 
-    // Sluice gate steel plate placeholder (partially open)
-    ctx.fillStyle = "#2d3b46";
+    // Sprite: Brass-trimmed sluice frame housing
+    ctx.drawImage(state.sprites.sluiceFrame, x, frameY, frameW, frameH);
+
+    // Handwheel crank atop frame
+    ctx.save();
+    ctx.translate(x + frameW / 2, frameY - 24);
     ctx.strokeStyle = "#c4a462";
-    ctx.lineWidth = 2;
-    ctx.fillRect(LAYOUT.damX + 8, LAYOUT.gateY - 22, LAYOUT.gateWidth - 16, 76);
-    ctx.strokeRect(LAYOUT.damX + 8, LAYOUT.gateY - 22, LAYOUT.gateWidth - 16, 76);
-
-    // Crossbar ribs on gate
-    ctx.strokeStyle = "rgba(196, 164, 98, 0.45)";
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(LAYOUT.damX + 8, LAYOUT.gateY + 4);
-    ctx.lineTo(LAYOUT.damX + LAYOUT.damWidth - 8, LAYOUT.gateY + 4);
-    ctx.moveTo(LAYOUT.damX + 8, LAYOUT.gateY + 30);
-    ctx.lineTo(LAYOUT.damX + LAYOUT.damWidth - 8, LAYOUT.gateY + 30);
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-12, 0);
+    ctx.lineTo(12, 0);
+    ctx.moveTo(0, -12);
+    ctx.lineTo(0, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
 
-    // Ground bedrock
+  function renderTerrainAndDam() {
+    // 1. Stone Terrace Platforms & Retaining Walls (sprite-tiled)
+    // Left bank wall
+    drawTiledSprite(state.sprites.stoneBlock, 0, 340, 20, 250);
+    // Upper-to-Mid Dam Pier (Gate A)
+    drawTiledSprite(state.sprites.stoneBlock, 420, 315, 92, 275);
+    // Mid-to-Lower Dam Pier (Gate B)
+    drawTiledSprite(state.sprites.stoneBlock, 818, 375, 92, 215);
+    // Right valley embankment
+    drawTiledSprite(state.sprites.stoneBlock, 1260, 420, 20, 170);
+
+    // Tank bed floors (terraced steps)
+    drawTiledSprite(state.sprites.stoneBlock, 0, 560, 420, 32);
+    drawTiledSprite(state.sprites.stoneBlock, 512, 575, 306, 28);
+    drawTiledSprite(state.sprites.stoneBlock, 910, 590, 370, 28);
+
+    // 2. Lush Grass Caps on top of terrace platforms
+    drawTiledSprite(state.sprites.grassCap, 0, 330, 28, 16);
+    drawTiledSprite(state.sprites.grassCap, 414, 304, 104, 16);
+    drawTiledSprite(state.sprites.grassCap, 812, 364, 104, 16);
+    drawTiledSprite(state.sprites.grassCap, 1252, 410, 28, 16);
+
+    // 3. Linked Water Channel Connectors (aqueduct sprites)
+    drawTiledSprite(state.sprites.channelSegment, 420, 536, 92, 24);
+    drawTiledSprite(state.sprites.channelSegment, 818, 558, 92, 24);
+
+    // 4. Sprite-based Sluice Gates (with gentle animated lift preview)
+    const gateALift = 0.42 + Math.sin(state.time * 1.1) * 0.16;
+    const gateBLift = 0.36 + Math.cos(state.time * 0.9) * 0.14;
+    renderSluiceGateSprite(420, 432, gateALift);
+    renderSluiceGateSprite(818, 454, gateBLift);
+
+    // 5. Lower bedrock foundation
     const groundGrad = ctx.createLinearGradient(0, LAYOUT.groundY, 0, SCREEN.height);
-    groundGrad.addColorStop(0, "#2b2f33");
-    groundGrad.addColorStop(1, "#16191c");
+    groundGrad.addColorStop(0, "#272c31");
+    groundGrad.addColorStop(1, "#131619");
     ctx.fillStyle = groundGrad;
     ctx.fillRect(0, LAYOUT.groundY, SCREEN.width, SCREEN.height - LAYOUT.groundY);
 
@@ -590,18 +795,20 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 3: 2D Background Design  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 4: Terrain & Sluice Sprites  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
 
-    // Bottom subtle labels
-    ctx.fillStyle = "rgba(210, 226, 240, 0.55)";
-    ctx.font = "600 13px 'Segoe UI', sans-serif";
+    // Bottom subtle labels for the 3 linked tanks & 2 sluice gates
+    ctx.fillStyle = "rgba(210, 226, 240, 0.62)";
+    ctx.font = "600 12px 'Segoe UI', sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("RESERVOIR", 300, 648);
-    ctx.fillText("SLUICE DAM", LAYOUT.damX + LAYOUT.damWidth / 2, 648);
-    ctx.fillText("DOWNSTREAM BASIN", 995, 648);
+    ctx.fillText("UPPER TANK", 220, 648);
+    ctx.fillText("GATE A", 466, 648);
+    ctx.fillText("MID TERRACE TANK", 665, 648);
+    ctx.fillText("GATE B", 864, 648);
+    ctx.fillText("LOWER VALLEY TANK", 1085, 648);
     ctx.restore();
   }
 
@@ -629,6 +836,7 @@
   }
 
   // --- Bootstrap ---
+  createSprites();
   seedAtmosphere();
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
