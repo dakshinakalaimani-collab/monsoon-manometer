@@ -1783,7 +1783,7 @@
     const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (ADVANCED)";
     const muteTag = state.muted ? "MUTED" : "SFX ON";
     ctx.fillText(
-      `Phase 19: Win & Lose  •  ${stageName}  •  M: ${muteTag}  •  ${state.fps} FPS`,
+      `Monsoon Manometer  •  ${stageName}  •  M: ${muteTag}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
@@ -2025,6 +2025,7 @@
   // --- Bootstrap ---
   createSprites();
   seedAtmosphere();
+  resetGame();
   setupControls();
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
