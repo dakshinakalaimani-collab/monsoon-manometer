@@ -692,24 +692,26 @@
     computePressures();
 
     // --- Phase 11/16: Tighter Surge Timer & Lower Control Lever Submerging ---
-    state.submergeTimer -= dt;
-    if (state.submergePulse > 0) state.submergePulse = Math.max(0, state.submergePulse - dt);
-    if (state.submergeTimer <= 0) {
-      state.submergeTimer = isCalm ? 15.0 : 7.5;
-      state.submergeStage = Math.min(4, state.submergeStage + 1);
-      state.submergePulse = 1.6;
-      state.upperLevel = Math.min(1, state.upperLevel + (isCalm ? 0.04 : 0.08));
-      state.midLevel = Math.min(1, state.midLevel + (isCalm ? 0.05 : 0.10));
-      state.lowerLevel = Math.min(1, state.lowerLevel + (isCalm ? 0.07 : 0.14));
+    if (state.levelStatus === "playing") {
+      state.submergeTimer -= dt;
+      if (state.submergePulse > 0) state.submergePulse = Math.max(0, state.submergePulse - dt);
+      if (state.submergeTimer <= 0) {
+        state.submergeTimer = isCalm ? 15.0 : 7.5;
+        state.submergeStage = Math.min(4, state.submergeStage + 1);
+        state.submergePulse = 1.6;
+        state.upperLevel = Math.min(1, state.upperLevel + (isCalm ? 0.04 : 0.08));
+        state.midLevel = Math.min(1, state.midLevel + (isCalm ? 0.05 : 0.10));
+        state.lowerLevel = Math.min(1, state.lowerLevel + (isCalm ? 0.07 : 0.14));
+      }
+
+      // Continuously rising inflow pushes tank levels upward faster in Level 2
+      const rainInflow = (isCalm ? 0.046 : 0.084) * state.rainIntensity;
+      const valleyDrain = 0.018 + state.lowerLevel * 0.024;
+
+      state.upperLevel = Math.max(0.08, Math.min(1, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
+      state.midLevel = Math.max(0.08, Math.min(1, state.midLevel + (state.pressure.flowA * 1.12 - state.pressure.flowB) * dt));
+      state.lowerLevel = Math.max(0.08, Math.min(1, state.lowerLevel + (state.pressure.flowB * 1.05 - valleyDrain) * dt));
     }
-
-    // Continuously rising inflow pushes tank levels upward faster in Level 2
-    const rainInflow = (isCalm ? 0.046 : 0.084) * state.rainIntensity;
-    const valleyDrain = 0.018 + state.lowerLevel * 0.024;
-
-    state.upperLevel = Math.max(0.08, Math.min(1, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
-    state.midLevel = Math.max(0.08, Math.min(1, state.midLevel + (state.pressure.flowA * 1.12 - state.pressure.flowB) * dt));
-    state.lowerLevel = Math.max(0.08, Math.min(1, state.lowerLevel + (state.pressure.flowB * 1.05 - valleyDrain) * dt));
 
     // Sync compatibility fields
     state.reservoirLevel = state.upperLevel;
@@ -776,6 +778,7 @@
       playWarningBeep();
     }
     if (
+      state.levelStatus === "playing" &&
       (state.upperLevel >= 0.99 || state.midLevel >= 0.99 || Math.abs(state.pressure.diffAB) > 58) &&
       state.shakeTime <= 0
     ) {
