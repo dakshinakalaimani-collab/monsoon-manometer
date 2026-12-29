@@ -72,6 +72,12 @@
     holdProgress: 0, // seconds held balanced toward 5.0s objective
     holdTarget: 5.0,
     guideText: "",
+    muted: false,
+    audioCtx: null,
+    lastWarnBeep: 0,
+    lightningAlpha: 0,
+    nextLightning: 8.0,
+    shakeTime: 0,
     keys: {},
     basinLevel: 0.28, // mirrored from lowerLevel
     pressure: {
@@ -436,10 +442,79 @@
   }
 
   // --- Interactive Gate & Lever Controls (Phase 9) ---
+  // --- Procedural Web Audio Engine (Phase 18: Zero-Dependency Sounds) ---
+  function ensureAudio() {
+    if (state.muted) return null;
+    if (!state.audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) state.audioCtx = new AC();
+    }
+    if (state.audioCtx && state.audioCtx.state === "suspended") {
+      state.audioCtx.resume().catch(() => {});
+    }
+    return state.audioCtx;
+  }
+
+  function playSluiceSound() {
+    const actx = ensureAudio();
+    if (!actx) return;
+    const osc = actx.createOscillator();
+    const gain = actx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(140, actx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(68, actx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.08, actx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.09);
+    osc.connect(gain);
+    gain.connect(actx.destination);
+    osc.start();
+    osc.stop(actx.currentTime + 0.09);
+  }
+
+  function playWarningBeep() {
+    const actx = ensureAudio();
+    if (!actx || state.time - state.lastWarnBeep < 1.8) return;
+    state.lastWarnBeep = state.time;
+    const osc = actx.createOscillator();
+    const gain = actx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(520, actx.currentTime);
+    gain.gain.setValueAtTime(0.05, actx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.14);
+    osc.connect(gain);
+    gain.connect(actx.destination);
+    osc.start();
+    osc.stop(actx.currentTime + 0.15);
+  }
+
+  function playBlowoutEffect() {
+    state.shakeTime = 0.35;
+    state.lightningAlpha = Math.max(state.lightningAlpha, 0.35);
+    const actx = ensureAudio();
+    if (!actx) return;
+    const osc = actx.createOscillator();
+    const gain = actx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(110, actx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(36, actx.currentTime + 0.32);
+    gain.gain.setValueAtTime(0.11, actx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + 0.34);
+    osc.connect(gain);
+    gain.connect(actx.destination);
+    osc.start();
+    osc.stop(actx.currentTime + 0.35);
+  }
+
   function setupControls() {
     window.addEventListener("keydown", (e) => {
       const k = e.key.toLowerCase();
       state.keys[k] = true;
+      if (k === "m") {
+        state.muted = !state.muted;
+      }
+      if (k === "w" || k === "s" || k === "i" || k === "k" || k === "arrowup" || k === "arrowdown") {
+        playSluiceSound();
+      }
       if (k === "e") {
         state.autoEqualize = !state.autoEqualize;
       }
@@ -495,6 +570,7 @@
       const hit = hitTestGate(cx, cy);
       if (hit) {
         state.draggingGate = hit;
+        playSluiceSound();
         applyGateDrag(hit, cy);
       }
     });
@@ -661,6 +737,25 @@
     if (state.jammedA) state.activeHazards.push("GATE A JAMMED");
     if (state.jammedB) state.activeHazards.push("GATE B JAMMED");
     if (Math.abs(state.pressure.diffAB) > 45) state.activeHazards.push("HIGH ΔP");
+
+    // --- Phase 18: Lightning Flash, Warning Beeps & Blowout Screen Shake ---
+    state.nextLightning -= dt;
+    if (state.nextLightning <= 0) {
+      state.nextLightning = isCalm ? 18 + Math.random() * 10 : 7 + Math.random() * 8;
+      state.lightningAlpha = isCalm ? 0.14 : 0.34;
+    }
+    if (state.lightningAlpha > 0) state.lightningAlpha = Math.max(0, state.lightningAlpha - dt * 1.4);
+    if (state.shakeTime > 0) state.shakeTime = Math.max(0, state.shakeTime - dt);
+
+    if (state.activeHazards.length > 0 && state.levelStatus === "playing") {
+      playWarningBeep();
+    }
+    if (
+      (state.upperLevel >= 0.99 || state.midLevel >= 0.99 || Math.abs(state.pressure.diffAB) > 58) &&
+      state.shakeTime <= 0
+    ) {
+      playBlowoutEffect();
+    }
 
     // Level 1 guided objective progression
     updateLevel1Objective(dt);
@@ -1661,8 +1756,9 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (ADVANCED)";
+    const muteTag = state.muted ? "MUTED" : "SFX ON";
     ctx.fillText(
-      `Phase 17: HUD & Feedback  •  ${stageName}  •  ${state.fps} FPS`,
+      `Phase 18: Sound & VFX  •  ${stageName}  •  M: ${muteTag}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
@@ -1813,13 +1909,35 @@
   }
 
   function render() {
+    ctx.save();
+    if (state.shakeTime > 0) {
+      const mag = state.shakeTime * 16;
+      ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+    }
+
     renderSky();
     renderRain();
     renderWater();
     renderTerrainAndDam();
     renderManometerFrame();
     renderPressureBadges();
+
+    // Subtle lightning / blowout flash overlay
+    if (state.lightningAlpha > 0.01) {
+      ctx.fillStyle = `rgba(215, 240, 255, ${state.lightningAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, SCREEN.width, SCREEN.height);
+    }
+
+    // Pulsing pressure warning edge vignette
+    if (state.activeHazards.length > 0 && state.levelStatus === "playing") {
+      const pulse = 0.08 + Math.abs(Math.sin(state.time * 5)) * 0.1;
+      ctx.strokeStyle = `rgba(224, 90, 71, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 18;
+      ctx.strokeRect(0, 0, SCREEN.width, SCREEN.height);
+    }
+
     renderHUD();
+    ctx.restore();
   }
 
   // --- Main Loop (fixed-capped delta time) ---
