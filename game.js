@@ -50,6 +50,14 @@
     lowerLevel: 0.28,
     gateA: 0.45,
     gateB: 0.35,
+    targetGateA: 0.45,
+    targetGateB: 0.35,
+    autoEqualize: false,
+    equalizedAB: false,
+    equalizedBC: false,
+    manometerTrim: 0, // player fine-tuning trim (-40..40 kPa) to balance P1 & P2 columns
+    columnsBalanced: false,
+    keys: {},
     basinLevel: 0.28, // mirrored from lowerLevel
     pressure: {
       upper: 0, // kPa
@@ -281,9 +289,15 @@
     const diffAB = pUpper - pMid; // driving Gate A
     const diffBC = pMid - pLower; // driving Gate B
 
-    // Torricelli-style flow velocity proportional to sqrt(ΔP)
-    const flowA = diffAB > 0 ? state.gateA * 0.024 * Math.sqrt(diffAB) : 0;
-    const flowB = diffBC > 0 ? state.gateB * 0.024 * Math.sqrt(diffBC) : 0;
+    // Bidirectional Torricelli-style equalization flow driven by ΔP
+    // Flows from higher pressure tank to lower pressure tank until ΔP -> 0
+    const signAB = diffAB >= 0 ? 1 : -1;
+    const signBC = diffBC >= 0 ? 1 : -1;
+    const flowA = signAB * state.gateA * 0.028 * Math.sqrt(Math.abs(diffAB));
+    const flowB = signBC * state.gateB * 0.028 * Math.sqrt(Math.abs(diffBC));
+
+    state.equalizedAB = Math.abs(diffAB) <= 1.5;
+    state.equalizedBC = Math.abs(diffBC) <= 1.5;
 
     state.pressure.upper = pUpper;
     state.pressure.mid = pMid;
@@ -294,39 +308,126 @@
     state.pressure.flowB = flowB;
   }
 
+  // --- Interactive Gate Controls (Phase 8) ---
+  function setupControls() {
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      state.keys[k] = true;
+      if (k === "e") {
+        state.autoEqualize = !state.autoEqualize;
+      }
+      if (k === "r") {
+        state.upperLevel = 0.78;
+        state.midLevel = 0.34;
+        state.lowerLevel = 0.22;
+        state.manometerTrim = 0;
+      }
+      if (k === " ") {
+        // Spacebar snaps manometer balance trim to zero out the columns
+        state.manometerTrim = -state.pressure.diffAB;
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      state.keys[e.key.toLowerCase()] = false;
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = ((e.clientX - rect.left) / rect.width) * SCREEN.width;
+      const cy = ((e.clientY - rect.top) / rect.height) * SCREEN.height;
+
+      // Interactive Manometer column balancing (click left P1 or right P2 column)
+      if (cx >= 44 && cx <= 232 && cy >= 78 && cy <= 336) {
+        if (cx < 138) {
+          state.manometerTrim = Math.max(-50, state.manometerTrim - 6);
+        } else {
+          state.manometerTrim = Math.min(50, state.manometerTrim + 6);
+        }
+        return;
+      }
+
+      // Toggle Gate A (x: 420..512, y: 400..570)
+      if (cx >= 412 && cx <= 520 && cy >= 390 && cy <= 580) {
+        state.autoEqualize = false;
+        state.targetGateA = state.targetGateA > 0.5 ? 0 : 1;
+      }
+      // Toggle Gate B (x: 818..910, y: 420..590)
+      if (cx >= 810 && cx <= 918 && cy >= 410 && cy <= 600) {
+        state.autoEqualize = false;
+        state.targetGateB = state.targetGateB > 0.5 ? 0 : 1;
+      }
+    });
+  }
+
   // --- Update Loop ---
   function update(dt) {
     state.time += dt;
     state.dt = dt;
 
-    // Gentle animated gate cycle so changing tank levels & ΔP are visible
-    state.gateA = 0.42 + Math.sin(state.time * 0.55) * 0.28;
-    state.gateB = 0.36 + Math.cos(state.time * 0.48) * 0.22;
+    // Manual keyboard adjustment for Gate A (W/S or Up/Down) & Gate B (I/K)
+    const crankRate = 0.9;
+    if (state.keys["w"] || state.keys["arrowup"]) {
+      state.autoEqualize = false;
+      state.targetGateA = Math.min(1, state.targetGateA + crankRate * dt);
+    }
+    if (state.keys["s"] || state.keys["arrowdown"]) {
+      state.autoEqualize = false;
+      state.targetGateA = Math.max(0, state.targetGateA - crankRate * dt);
+    }
+    if (state.keys["i"]) {
+      state.autoEqualize = false;
+      state.targetGateB = Math.min(1, state.targetGateB + crankRate * dt);
+    }
+    if (state.keys["k"]) {
+      state.autoEqualize = false;
+      state.targetGateB = Math.max(0, state.targetGateB - crankRate * dt);
+    }
+
+    // Fine-tune manometer balance trim (A/D keys) to level P1 and P2 columns
+    if (state.keys["a"]) {
+      state.manometerTrim = Math.max(-50, state.manometerTrim - 28 * dt);
+    }
+    if (state.keys["d"]) {
+      state.manometerTrim = Math.min(50, state.manometerTrim + 28 * dt);
+    }
+
+    // Optional Auto-Equalize mode opens gates proportionally to |ΔP|
+    if (state.autoEqualize) {
+      state.targetGateA = Math.min(1, Math.abs(state.pressure.diffAB) / 18);
+      state.targetGateB = Math.min(1, Math.abs(state.pressure.diffBC) / 18);
+    }
+
+    // Smooth mechanical inertia moving actual gate aperture toward target
+    const inertia = 3.2;
+    state.gateA += (state.targetGateA - state.gateA) * Math.min(1, inertia * dt);
+    state.gateB += (state.targetGateB - state.gateB) * Math.min(1, inertia * dt);
 
     // Varying monsoon rain intensity
-    state.rainIntensity = 0.58 + Math.sin(state.time * 0.35) * 0.22;
+    state.rainIntensity = 0.42 + Math.sin(state.time * 0.35) * 0.16;
 
-    // Calculate hydrostatic pressure & pressure differentials between linked tanks
+    // Calculate hydrostatic pressure & bidirectional ΔP between linked tanks
     computePressures();
 
-    // Coupled inflow/outflow simulation driven by ΔP across Gate A and Gate B
-    const rainInflow = 0.082 * state.rainIntensity;
-    const valleyDrain = 0.036 + state.lowerLevel * 0.045;
+    // Coupled inflow/outflow equalization across the 3 linked tanks
+    const rainInflow = 0.045 * state.rainIntensity;
+    const valleyDrain = 0.02 + state.lowerLevel * 0.032;
 
-    state.upperLevel = Math.max(0.14, Math.min(0.95, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
-    state.midLevel = Math.max(0.12, Math.min(0.92, state.midLevel + (state.pressure.flowA * 1.15 - state.pressure.flowB) * dt));
-    state.lowerLevel = Math.max(0.1, Math.min(0.9, state.lowerLevel + (state.pressure.flowB * 1.08 - valleyDrain) * dt));
+    state.upperLevel = Math.max(0.1, Math.min(0.95, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
+    state.midLevel = Math.max(0.1, Math.min(0.94, state.midLevel + (state.pressure.flowA * 1.1 - state.pressure.flowB) * dt));
+    state.lowerLevel = Math.max(0.1, Math.min(0.92, state.lowerLevel + (state.pressure.flowB * 1.05 - valleyDrain) * dt));
 
     // Sync compatibility fields
     state.reservoirLevel = state.upperLevel;
     state.basinLevel = state.lowerLevel;
 
-    // Advance flowing water particles inside both channels proportional to ΔP flow
+    // Advance flowing water particles bidirectionally based on ΔP sign
     for (const p of state.flowParticles) {
       const f = p.channel === 0 ? state.pressure.flowA : state.pressure.flowB;
-      const speed = 0.35 + f * 10;
-      p.t += speed * dt;
+      const dir = f >= 0 ? 1 : -1;
+      const speed = Math.abs(f) * 11;
+      p.t += dir * speed * dt;
       if (p.t > 1) p.t -= 1;
+      if (p.t < 0) p.t += 1;
     }
 
     // Drift mist & clouds
@@ -860,8 +961,8 @@
     const w = 188;
     const h = 258;
 
-    // Pressure difference ΔP driven by Upper Tank minus Mid Terrace Tank
-    const diffAB = state.pressure.diffAB;
+    // Effective pressure difference ΔP shown in the U-tube manometer (including player trim)
+    const diffAB = state.pressure.diffAB + state.manometerTrim;
     const deltaNorm = Math.max(-1, Math.min(1, diffAB / 60)); // normalized -60..60 kPa
     const baseMidY = y + 132;
     const maxShift = 58;
@@ -871,10 +972,23 @@
     const rightTop = baseMidY - deltaNorm * maxShift;
     const kPa = Math.round(diffAB);
     const absNorm = Math.min(1, Math.abs(diffAB) / 60);
+    state.columnsBalanced = Math.abs(leftTop - rightTop) <= 6;
     const isCritical = absNorm > 0.72;
     const isWarning = !isCritical && absNorm > 0.45;
-    const statusLabel = isCritical ? "HIGH ΔP" : isWarning ? "RISING" : "BALANCED";
-    const statusColor = isCritical ? "#e05a47" : isWarning ? "#e6b84c" : "#4cd98e";
+    const statusLabel = state.columnsBalanced
+      ? "BALANCED"
+      : isCritical
+      ? "HIGH ΔP"
+      : isWarning
+      ? "RISING"
+      : "NEAR EQ";
+    const statusColor = state.columnsBalanced
+      ? "#4cd98e"
+      : isCritical
+      ? "#e05a47"
+      : isWarning
+      ? "#e6b84c"
+      : "#6cc9e8";
 
     ctx.save();
     // Brass-framed instrument housing
@@ -1033,27 +1147,39 @@
 
   function renderPressureBadges() {
     const badges = [
-      { x: 466, y: 282, label: "ΔP A-B", value: `${state.pressure.diffAB.toFixed(1)} kPa` },
-      { x: 864, y: 342, label: "ΔP B-C", value: `${state.pressure.diffBC.toFixed(1)} kPa` },
+      {
+        x: 466,
+        y: 282,
+        label: "ΔP A-B",
+        value: `${state.pressure.diffAB.toFixed(1)} kPa`,
+        eq: state.equalizedAB,
+      },
+      {
+        x: 864,
+        y: 342,
+        label: "ΔP B-C",
+        value: `${state.pressure.diffBC.toFixed(1)} kPa`,
+        eq: state.equalizedBC,
+      },
     ];
     ctx.save();
     for (const b of badges) {
-      ctx.fillStyle = "rgba(13, 20, 27, 0.86)";
-      ctx.strokeStyle = "rgba(196, 164, 98, 0.65)";
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = "rgba(13, 20, 27, 0.88)";
+      ctx.strokeStyle = b.eq ? "#4cd98e" : "rgba(196, 164, 98, 0.72)";
+      ctx.lineWidth = b.eq ? 2 : 1.5;
       ctx.beginPath();
-      ctx.roundRect(b.x - 46, b.y - 14, 92, 28, 6);
+      ctx.roundRect(b.x - 52, b.y - 16, 104, 34, 7);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "#e6d29e";
-      ctx.font = "600 9px 'Segoe UI', sans-serif";
+      ctx.fillStyle = b.eq ? "#4cd98e" : "#e6d29e";
+      ctx.font = "700 9px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(b.label, b.x, b.y - 2);
+      ctx.fillText(b.eq ? "✓ EQUALIZED" : b.label, b.x, b.y - 3);
 
       ctx.fillStyle = "#e6eef5";
       ctx.font = "700 10px 'Segoe UI', sans-serif";
-      ctx.fillText(b.value, b.x, b.y + 10);
+      ctx.fillText(b.value, b.x, b.y + 11);
     }
     ctx.restore();
   }
@@ -1079,9 +1205,20 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 7: Pressure Calculation  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 8: Equalization Mechanism  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
+    );
+
+    // Compact controls hint
+    ctx.fillStyle = "rgba(210, 226, 240, 0.65)";
+    ctx.font = "500 12px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    const autoTag = state.autoEqualize ? "ON" : "OFF";
+    ctx.fillText(
+      `Gates: Click / W-S / I-K  •  Balance Columns: Click P₁/P₂ or A/D  •  Space: Level  •  E: Auto (${autoTag})  •  R: Reset`,
+      SCREEN.width / 2,
+      686
     );
 
     // Bottom subtle labels with live hydrostatic pressures
@@ -1123,6 +1260,7 @@
   // --- Bootstrap ---
   createSprites();
   seedAtmosphere();
+  setupControls();
   resizeCanvas();
   window.addEventListener("resize", resizeCanvas);
   requestAnimationFrame(frame);
