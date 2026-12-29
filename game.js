@@ -67,6 +67,7 @@
     jammedB: false,
     activeHazards: [],
     level: 1,
+    stage: "beginner", // "beginner" (calm) | "monsoon" (standard)
     levelStatus: "playing", // "playing" | "complete"
     holdProgress: 0, // seconds held balanced toward 5.0s objective
     holdTarget: 5.0,
@@ -370,18 +371,23 @@
   }
 
   function resetGame() {
-    state.upperLevel = 0.74;
-    state.midLevel = 0.36;
-    state.lowerLevel = 0.24;
-    state.targetGateA = 0.45;
-    state.targetGateB = 0.35;
+    const isCalm = state.stage === "beginner";
+    state.upperLevel = isCalm ? 0.68 : 0.78;
+    state.midLevel = isCalm ? 0.44 : 0.34;
+    state.lowerLevel = isCalm ? 0.30 : 0.22;
+    state.targetGateA = isCalm ? 0.4 : 0.45;
+    state.targetGateB = isCalm ? 0.35 : 0.35;
     state.manometerTrim = 0;
-    state.submergeTimer = 10.0;
+    state.submergeTimer = isCalm ? 15.0 : 10.0;
     state.submergeStage = 0;
     state.submergePulse = 0;
     state.levelStatus = "playing";
     state.holdProgress = 0;
+    state.holdTarget = isCalm ? 4.0 : 6.0;
     spawnDebris();
+    if (isCalm && state.debris.length > 0) {
+      state.debris = [state.debris[0]]; // single gentle debris log in Beginner stage
+    }
   }
 
   function updateLevel1Objective(dt) {
@@ -419,6 +425,14 @@
         state.autoEqualize = !state.autoEqualize;
       }
       if (k === "r") {
+        resetGame();
+      }
+      if (k === "1") {
+        state.stage = "beginner";
+        resetGame();
+      }
+      if (k === "2") {
+        state.stage = "monsoon";
         resetGame();
       }
       if (k === " ") {
@@ -548,27 +562,29 @@
     state.gateA += (state.targetGateA - state.gateA) * Math.min(1, inertiaA * dt);
     state.gateB += (state.targetGateB - state.gateB) * Math.min(1, inertiaB * dt);
 
-    // Continuously rising monsoon rain intensity (gentle storm surge wave)
-    state.rainIntensity = 0.72 + Math.sin(state.time * 0.45) * 0.18;
+    // Calm rain intensity in Beginner stage vs heavier surges in Monsoon stage
+    const isCalm = state.stage === "beginner";
+    state.rainIntensity = isCalm
+      ? 0.34 + Math.sin(state.time * 0.25) * 0.08
+      : 0.72 + Math.sin(state.time * 0.45) * 0.18;
 
     // Calculate hydrostatic pressure & bidirectional ΔP between linked tanks
     computePressures();
 
-    // --- Phase 11: 10-Second Timer & Lower Control Lever Submerging System ---
+    // --- Phase 11/14: Surge Timer & Lower Control Lever Submerging System ---
     state.submergeTimer -= dt;
     if (state.submergePulse > 0) state.submergePulse = Math.max(0, state.submergePulse - dt);
     if (state.submergeTimer <= 0) {
-      state.submergeTimer = 10.0;
+      state.submergeTimer = isCalm ? 15.0 : 10.0;
       state.submergeStage = Math.min(4, state.submergeStage + 1);
       state.submergePulse = 1.6;
-      // Each 10s surge pushes water higher toward the lower control levers
-      state.upperLevel = Math.min(1, state.upperLevel + 0.06);
-      state.midLevel = Math.min(1, state.midLevel + 0.08);
-      state.lowerLevel = Math.min(1, state.lowerLevel + 0.12);
+      state.upperLevel = Math.min(1, state.upperLevel + (isCalm ? 0.04 : 0.06));
+      state.midLevel = Math.min(1, state.midLevel + (isCalm ? 0.05 : 0.08));
+      state.lowerLevel = Math.min(1, state.lowerLevel + (isCalm ? 0.07 : 0.12));
     }
 
     // Continuously rising inflow pushes tank levels upward unless relieved by sluice gates
-    const rainInflow = 0.068 * state.rainIntensity;
+    const rainInflow = (isCalm ? 0.046 : 0.068) * state.rainIntensity;
     const valleyDrain = 0.018 + state.lowerLevel * 0.024;
 
     state.upperLevel = Math.max(0.08, Math.min(1, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
@@ -879,11 +895,19 @@
   }
 
   function renderSky() {
+    const isCalm = state.stage === "beginner";
     const grad = ctx.createLinearGradient(0, 0, 0, SCREEN.height);
-    grad.addColorStop(0, "#101b26");
-    grad.addColorStop(0.32, "#1f3344");
-    grad.addColorStop(0.62, "#243b46");
-    grad.addColorStop(1, "#0f1821");
+    if (isCalm) {
+      grad.addColorStop(0, "#1c3140");
+      grad.addColorStop(0.35, "#2f5364");
+      grad.addColorStop(0.65, "#365f62");
+      grad.addColorStop(1, "#14222b");
+    } else {
+      grad.addColorStop(0, "#101b26");
+      grad.addColorStop(0.32, "#1f3344");
+      grad.addColorStop(0.62, "#243b46");
+      grad.addColorStop(1, "#0f1821");
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, SCREEN.width, SCREEN.height);
 
@@ -1542,8 +1566,9 @@
     ctx.fillStyle = "rgba(210, 226, 240, 0.78)";
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
+    const stageName = state.stage === "beginner" ? "BEGINNER STAGE" : "MONSOON STAGE";
     ctx.fillText(
-      `Phase 13: Level 1 Gameplay  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 14: ${stageName}  •  1/2: Stage  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
