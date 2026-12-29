@@ -712,65 +712,178 @@
   }
 
   function renderManometerFrame() {
-    const x = 60;
-    const y = 110;
-    const w = 136;
-    const h = 230;
+    const x = 44;
+    const y = 78;
+    const w = 188;
+    const h = 258;
 
-    // Brass backing panel
+    // Pressure derived from reservoir level (0..1 -> 0..100 kPa head)
+    const p = Math.max(0.05, Math.min(0.98, state.reservoirLevel));
+    const deltaNorm = (p - 0.5) * 2; // -1..1
+    const baseMidY = y + 132;
+    const maxShift = 58;
+
+    // Opposite displacement of the two water columns
+    const leftTop = baseMidY + deltaNorm * maxShift;
+    const rightTop = baseMidY - deltaNorm * maxShift;
+    const kPa = Math.round(p * 120);
+    const isCritical = p > 0.78;
+    const isWarning = !isCritical && p > 0.62;
+    const statusLabel = isCritical ? "CRITICAL" : isWarning ? "WARNING" : "SAFE";
+    const statusColor = isCritical ? "#e05a47" : isWarning ? "#e6b84c" : "#4cd98e";
+
     ctx.save();
-    ctx.fillStyle = "rgba(18, 25, 32, 0.85)";
+    // Brass-framed instrument housing
+    const panelGrad = ctx.createLinearGradient(x, y, x, y + h);
+    panelGrad.addColorStop(0, "rgba(22, 31, 40, 0.94)");
+    panelGrad.addColorStop(1, "rgba(13, 19, 25, 0.96)");
+    ctx.fillStyle = panelGrad;
     ctx.strokeStyle = "#c4a462";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 12);
+    ctx.roundRect(x, y, w, h, 14);
     ctx.fill();
     ctx.stroke();
 
-    // Label
-    ctx.fillStyle = "#e6d29e";
-    ctx.font = "600 12px 'Segoe UI', sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("MANOMETER", x + w / 2, y + 22);
+    // Corner rivets
+    ctx.fillStyle = "#e0c27d";
+    const rivets = [
+      [x + 12, y + 12],
+      [x + w - 12, y + 12],
+      [x + 12, y + h - 12],
+      [x + w - 12, y + h - 12],
+    ];
+    for (const [rx, ry] of rivets) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // U-tube track
-    ctx.strokeStyle = "rgba(220, 238, 250, 0.25)";
-    ctx.lineWidth = 18;
+    // Header title
+    ctx.fillStyle = "#e6d29e";
+    ctx.font = "700 12px 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("U-TUBE MANOMETER", x + w / 2, y + 24);
+
+    const leftX = x + 54;
+    const rightX = x + 120;
+    const bendY = y + 202;
+    const bendR = (rightX - leftX) / 2;
+    const tubeTop = y + 52;
+
+    // Color-coded pressure zone strip beside right column
+    const zoneX = rightX + 18;
+    const zoneTop = tubeTop + 4;
+    const zoneH = bendY - zoneTop - 8;
+    ctx.fillStyle = "rgba(224, 90, 71, 0.8)"; // Critical
+    ctx.fillRect(zoneX, zoneTop, 6, zoneH * 0.28);
+    ctx.fillStyle = "rgba(230, 184, 76, 0.8)"; // Warning
+    ctx.fillRect(zoneX, zoneTop + zoneH * 0.28, 6, zoneH * 0.22);
+    ctx.fillStyle = "rgba(76, 217, 142, 0.8)"; // Safe
+    ctx.fillRect(zoneX, zoneTop + zoneH * 0.5, 6, zoneH * 0.5);
+
+    // Outer glass U-tube channel
+    ctx.strokeStyle = "rgba(195, 228, 245, 0.24)";
+    ctx.lineWidth = 22;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.beginPath();
-    ctx.moveTo(x + 42, y + 46);
-    ctx.lineTo(x + 42, y + 186);
-    ctx.arc(x + 68, y + 186, 26, Math.PI, 0, true);
-    ctx.lineTo(x + 94, y + 46);
+    ctx.moveTo(leftX, tubeTop);
+    ctx.lineTo(leftX, bendY);
+    ctx.arc(leftX + bendR, bendY, bendR, Math.PI, 0, true);
+    ctx.lineTo(rightX, tubeTop);
     ctx.stroke();
 
-    // Mercury / fluid level reflecting placeholder reservoirLevel
-    const fillFrac = state.reservoirLevel;
-    const rightTop = y + 178 - fillFrac * 124;
-    ctx.strokeStyle = fillFrac > 0.78 ? "#e05a47" : fillFrac > 0.62 ? "#e6b84c" : "#4fc3e8";
-    ctx.lineWidth = 10;
+    // Two visible animated water columns (continuous U-bend fluid)
+    const fluidGrad = ctx.createLinearGradient(0, tubeTop, 0, bendY + bendR);
+    fluidGrad.addColorStop(0, isCritical ? "#ff7a66" : isWarning ? "#f5cf6e" : "#56d2f5");
+    fluidGrad.addColorStop(1, isCritical ? "#b33829" : isWarning ? "#b88725" : "#1c6f9c");
+    ctx.strokeStyle = fluidGrad;
+    ctx.lineWidth = 13;
     ctx.beginPath();
-    ctx.moveTo(x + 42, y + 186 - (1 - fillFrac) * 60);
-    ctx.lineTo(x + 42, y + 186);
-    ctx.arc(x + 68, y + 186, 26, Math.PI, 0, true);
-    ctx.lineTo(x + 94, rightTop);
+    ctx.moveTo(leftX, leftTop);
+    ctx.lineTo(leftX, bendY);
+    ctx.arc(leftX + bendR, bendY, bendR, Math.PI, 0, true);
+    ctx.lineTo(rightX, rightTop);
     ctx.stroke();
 
-    // Scale tick marks
-    ctx.strokeStyle = "rgba(230, 210, 158, 0.55)";
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i <= 5; i++) {
-      const ty = y + 54 + i * 24;
+    // Bright meniscus caps on both columns
+    ctx.fillStyle = "rgba(230, 248, 255, 0.9)";
+    ctx.beginPath();
+    ctx.ellipse(leftX, leftTop, 6.5, 2.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(rightX, rightTop, 6.5, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glass specular highlight stripes
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(leftX - 5, tubeTop + 4);
+    ctx.lineTo(leftX - 5, bendY - 6);
+    ctx.moveTo(rightX - 5, tubeTop + 4);
+    ctx.lineTo(rightX - 5, bendY - 6);
+    ctx.stroke();
+
+    // Brass tube caps (open vent & intake collar)
+    ctx.fillStyle = "#c4a462";
+    ctx.fillRect(leftX - 13, tubeTop - 8, 26, 7);
+    ctx.fillRect(rightX - 13, tubeTop - 8, 26, 7);
+
+    // Column labels
+    ctx.fillStyle = "rgba(210, 226, 240, 0.65)";
+    ctx.font = "600 9px 'Segoe UI', sans-serif";
+    ctx.fillText("P₁", leftX, tubeTop - 13);
+    ctx.fillText("P₂", rightX, tubeTop - 13);
+
+    // Scale tick marks beside left column
+    ctx.strokeStyle = "rgba(230, 210, 158, 0.48)";
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i <= 6; i++) {
+      const ty = tubeTop + 8 + i * 22;
       ctx.beginPath();
-      ctx.moveTo(x + 108, ty);
-      ctx.lineTo(x + 118, ty);
+      ctx.moveTo(leftX - 21, ty);
+      ctx.lineTo(leftX - 14, ty);
       ctx.stroke();
     }
 
-    ctx.fillStyle = "rgba(230, 238, 245, 0.85)";
-    ctx.font = "600 11px 'Segoe UI', sans-serif";
-    ctx.fillText(`${Math.round(fillFrac * 100)}%`, x + w / 2, y + h - 10);
+    // Δh dashed comparison lines between the two water columns
+    ctx.save();
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(leftX + 8, leftTop);
+    ctx.lineTo(rightX - 8, leftTop);
+    ctx.moveTo(leftX + 8, rightTop);
+    ctx.lineTo(rightX - 8, rightTop);
+    ctx.stroke();
+    ctx.restore();
+
+    // Pointer arrow on right column zone strip
+    ctx.fillStyle = statusColor;
+    ctx.beginPath();
+    ctx.moveTo(zoneX + 8, rightTop);
+    ctx.lineTo(zoneX + 16, rightTop - 5);
+    ctx.lineTo(zoneX + 16, rightTop + 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Digital pressure readout footer
+    ctx.fillStyle = "rgba(8, 13, 18, 0.72)";
+    ctx.fillRect(x + 18, y + h - 38, w - 36, 26);
+    ctx.strokeStyle = "rgba(196, 164, 98, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 18, y + h - 38, w - 36, 26);
+
+    ctx.fillStyle = statusColor;
+    ctx.font = "700 11px 'Segoe UI', sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`● ${statusLabel}`, x + 26, y + h - 21);
+
+    ctx.fillStyle = "#e6eef5";
+    ctx.textAlign = "right";
+    ctx.fillText(`${kPa} kPa`, x + w - 26, y + h - 21);
+
     ctx.restore();
   }
 
@@ -795,7 +908,7 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 4: Terrain & Sluice Sprites  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 5: U-Tube Manometer  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
