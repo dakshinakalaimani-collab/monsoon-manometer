@@ -66,6 +66,11 @@
     jammedA: false,
     jammedB: false,
     activeHazards: [],
+    level: 1,
+    levelStatus: "playing", // "playing" | "complete"
+    holdProgress: 0, // seconds held balanced toward 5.0s objective
+    holdTarget: 5.0,
+    guideText: "",
     keys: {},
     basinLevel: 0.28, // mirrored from lowerLevel
     pressure: {
@@ -364,6 +369,47 @@
     else state.targetGateB = frac;
   }
 
+  function resetGame() {
+    state.upperLevel = 0.74;
+    state.midLevel = 0.36;
+    state.lowerLevel = 0.24;
+    state.targetGateA = 0.45;
+    state.targetGateB = 0.35;
+    state.manometerTrim = 0;
+    state.submergeTimer = 10.0;
+    state.submergeStage = 0;
+    state.submergePulse = 0;
+    state.levelStatus = "playing";
+    state.holdProgress = 0;
+    spawnDebris();
+  }
+
+  function updateLevel1Objective(dt) {
+    if (state.levelStatus !== "playing") return;
+
+    const eqReady = Math.abs(state.pressure.diffAB) <= 12 || state.columnsBalanced;
+
+    if (state.jammedA || state.jammedB) {
+      state.guideText = "Step 1: Click the jammed wooden log to clear the sluice gate!";
+    } else if (Math.abs(state.pressure.diffAB) > 12) {
+      state.guideText = "Step 2: Drag Gate A up (or press W) to lower ΔP and equalize!";
+    } else if (!state.columnsBalanced) {
+      state.guideText = "Step 3: Press A/D or Spacebar to level both manometer columns!";
+    } else {
+      const remain = Math.max(0, state.holdTarget - state.holdProgress);
+      state.guideText = `Step 4: Great balance! Hold steady for ${remain.toFixed(1)}s to finish Level 1.`;
+    }
+
+    if (eqReady && !state.jammedA) {
+      state.holdProgress = Math.min(state.holdTarget, state.holdProgress + dt);
+      if (state.holdProgress >= state.holdTarget) {
+        state.levelStatus = "complete";
+      }
+    } else {
+      state.holdProgress = Math.max(0, state.holdProgress - dt * 0.45);
+    }
+  }
+
   // --- Interactive Gate & Lever Controls (Phase 9) ---
   function setupControls() {
     window.addEventListener("keydown", (e) => {
@@ -373,14 +419,7 @@
         state.autoEqualize = !state.autoEqualize;
       }
       if (k === "r") {
-        state.upperLevel = 0.78;
-        state.midLevel = 0.34;
-        state.lowerLevel = 0.22;
-        state.manometerTrim = 0;
-        state.submergeTimer = 10.0;
-        state.submergeStage = 0;
-        state.submergePulse = 0;
-        spawnDebris();
+        resetGame();
       }
       if (k === " ") {
         // Spacebar snaps manometer balance trim to zero out the columns
@@ -393,6 +432,12 @@
 
     canvas.addEventListener("pointerdown", (e) => {
       const { x: cx, y: cy } = getCanvasCoords(e);
+
+      // Restart from Level Complete overlay
+      if (state.levelStatus === "complete") {
+        resetGame();
+        return;
+      }
 
       // Click floating/jammed debris log to clear hazard (Phase 12)
       for (const d of state.debris) {
@@ -581,6 +626,9 @@
     if (state.jammedA) state.activeHazards.push("GATE A JAMMED");
     if (state.jammedB) state.activeHazards.push("GATE B JAMMED");
     if (Math.abs(state.pressure.diffAB) > 45) state.activeHazards.push("HIGH ΔP");
+
+    // Level 1 guided objective progression
+    updateLevel1Objective(dt);
 
     // Advance flowing water particles bidirectionally based on ΔP sign
     for (const p of state.flowParticles) {
@@ -1495,10 +1543,71 @@
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
     ctx.fillText(
-      `Phase 12: Collision & Hazards  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
+      `Phase 13: Level 1 Gameplay  •  ${SCREEN.width}×${SCREEN.height}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
+
+    // Guided instruction banner (bottom-left above controls)
+    if (state.guideText && state.levelStatus === "playing") {
+      const gx = 28;
+      const gy = 58;
+      ctx.fillStyle = "rgba(13, 22, 30, 0.88)";
+      ctx.strokeStyle = "rgba(76, 217, 142, 0.6)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(gx, gy, 446, 28, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#e6f5ed";
+      ctx.font = "600 12px 'Segoe UI', sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(state.guideText, gx + 12, gy + 18);
+    }
+
+    // Objective progress bar (top-left under guide banner)
+    if (state.levelStatus === "playing") {
+      const pct = state.holdProgress / state.holdTarget;
+      ctx.fillStyle = "rgba(10, 16, 22, 0.78)";
+      ctx.fillRect(28, 92, 220, 8);
+      ctx.fillStyle = "#4cd98e";
+      ctx.fillRect(28, 92, 220 * pct, 8);
+      ctx.strokeStyle = "rgba(196, 164, 98, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(28, 92, 220, 8);
+    }
+
+    // Level 1 Complete overlay
+    if (state.levelStatus === "complete") {
+      ctx.fillStyle = "rgba(8, 13, 18, 0.72)";
+      ctx.fillRect(0, 0, SCREEN.width, SCREEN.height);
+
+      ctx.fillStyle = "rgba(18, 28, 38, 0.96)";
+      ctx.strokeStyle = "#4cd98e";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(SCREEN.width / 2 - 210, SCREEN.height / 2 - 90, 420, 180, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#4cd98e";
+      ctx.font = "700 28px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("LEVEL 1 COMPLETE!", SCREEN.width / 2, SCREEN.height / 2 - 28);
+
+      ctx.fillStyle = "#e6eef5";
+      ctx.font = "500 15px 'Segoe UI', sans-serif";
+      ctx.fillText(
+        "Pressure equalized & manometer balanced successfully.",
+        SCREEN.width / 2,
+        SCREEN.height / 2 + 12
+      );
+
+      ctx.fillStyle = "#e6d29e";
+      ctx.font = "600 13px 'Segoe UI', sans-serif";
+      ctx.fillText("Click anywhere or press R to replay", SCREEN.width / 2, SCREEN.height / 2 + 54);
+    }
 
     // Compact hazard status badge (top-right under header)
     if (state.activeHazards.length > 0) {
