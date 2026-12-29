@@ -68,8 +68,9 @@
     activeHazards: [],
     level: 1,
     stage: "beginner", // "beginner" (calm) | "monsoon" (standard)
-    levelStatus: "playing", // "playing" | "complete"
-    holdProgress: 0, // seconds held balanced toward 5.0s objective
+    levelStatus: "playing", // "playing" | "complete" | "failed"
+    failReason: "", // "" | "BLOWOUT" | "OVERFLOW"
+    holdProgress: 0, // seconds held balanced toward target objective
     holdTarget: 5.0,
     guideText: "",
     muted: false,
@@ -388,6 +389,7 @@
     state.submergeStage = isCalm ? 0 : 1; // Level 2 starts with lower lever partially submerged
     state.submergePulse = 0;
     state.levelStatus = "playing";
+    state.failReason = "";
     state.holdProgress = 0;
     state.holdTarget = isCalm ? 4.0 : 6.0;
     spawnDebris();
@@ -398,6 +400,20 @@
 
   function updateLevel1Objective(dt) {
     if (state.levelStatus !== "playing") return;
+
+    // --- Lose Conditions: Pressure Blowout & Reservoir Overflow (Phase 19) ---
+    if (Math.abs(state.pressure.diffAB) > 58 || Math.abs(state.pressure.diffBC) > 58) {
+      state.levelStatus = "failed";
+      state.failReason = "BLOWOUT";
+      playBlowoutEffect();
+      return;
+    }
+    if (state.upperLevel >= 0.99 || state.midLevel >= 0.99 || state.lowerLevel >= 0.99) {
+      state.levelStatus = "failed";
+      state.failReason = "OVERFLOW";
+      playBlowoutEffect();
+      return;
+    }
 
     const isLevel2 = state.stage === "monsoon";
     const tol = isLevel2 ? 9 : 12; // tighter tolerance in Level 2
@@ -521,6 +537,12 @@
       if (k === "r") {
         resetGame();
       }
+      if (k === "enter" && state.levelStatus !== "playing") {
+        if (state.levelStatus === "complete" && state.stage === "beginner") {
+          state.stage = "monsoon";
+        }
+        resetGame();
+      }
       if (k === "1") {
         state.stage = "beginner";
         resetGame();
@@ -541,8 +563,11 @@
     canvas.addEventListener("pointerdown", (e) => {
       const { x: cx, y: cy } = getCanvasCoords(e);
 
-      // Restart from Level Complete overlay
-      if (state.levelStatus === "complete") {
+      // Instant restart / next level from Victory or Failure overlays
+      if (state.levelStatus !== "playing") {
+        if (state.levelStatus === "complete" && state.stage === "beginner") {
+          state.stage = "monsoon";
+        }
         resetGame();
         return;
       }
@@ -1758,7 +1783,7 @@
     const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (ADVANCED)";
     const muteTag = state.muted ? "MUTED" : "SFX ON";
     ctx.fillText(
-      `Phase 18: Sound & VFX  •  ${stageName}  •  M: ${muteTag}  •  ${state.fps} FPS`,
+      `Phase 19: Win & Lose  •  ${stageName}  •  M: ${muteTag}  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
@@ -1847,7 +1872,50 @@
 
       ctx.fillStyle = "#e6d29e";
       ctx.font = "600 13px 'Segoe UI', sans-serif";
-      ctx.fillText("Click anywhere or press R to replay", SCREEN.width / 2, SCREEN.height / 2 + 54);
+      ctx.fillText(
+        state.stage === "beginner"
+          ? "Click or press Enter for Level 2  •  R to Replay"
+          : "Click anywhere or press R to replay",
+        SCREEN.width / 2,
+        SCREEN.height / 2 + 54
+      );
+    }
+
+    // Failure overlay (Pressure Blowout / Overflow)
+    if (state.levelStatus === "failed") {
+      ctx.fillStyle = "rgba(18, 8, 8, 0.78)";
+      ctx.fillRect(0, 0, SCREEN.width, SCREEN.height);
+
+      ctx.fillStyle = "rgba(32, 16, 16, 0.96)";
+      ctx.strokeStyle = "#e05a47";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(SCREEN.width / 2 - 220, SCREEN.height / 2 - 92, 440, 184, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#ff6b57";
+      ctx.font = "700 28px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        state.failReason === "BLOWOUT" ? "PRESSURE BLOWOUT!" : "RESERVOIR OVERFLOW!",
+        SCREEN.width / 2,
+        SCREEN.height / 2 - 28
+      );
+
+      ctx.fillStyle = "#f2dfdf";
+      ctx.font = "500 14px 'Segoe UI', sans-serif";
+      ctx.fillText(
+        state.failReason === "BLOWOUT"
+          ? "Extreme pressure differential ruptured the sluice seal."
+          : "Water breached the maximum tank capacity.",
+        SCREEN.width / 2,
+        SCREEN.height / 2 + 12
+      );
+
+      ctx.fillStyle = "#e6d29e";
+      ctx.font = "600 13px 'Segoe UI', sans-serif";
+      ctx.fillText("Click anywhere or press R to retry instantly", SCREEN.width / 2, SCREEN.height / 2 + 54);
     }
 
     // Compact hazard status badge (top-right under header)
