@@ -378,8 +378,8 @@
     state.targetGateA = isCalm ? 0.4 : 0.45;
     state.targetGateB = isCalm ? 0.35 : 0.35;
     state.manometerTrim = 0;
-    state.submergeTimer = isCalm ? 15.0 : 10.0;
-    state.submergeStage = 0;
+    state.submergeTimer = isCalm ? 15.0 : 7.5;
+    state.submergeStage = isCalm ? 0 : 1; // Level 2 starts with lower lever partially submerged
     state.submergePulse = 0;
     state.levelStatus = "playing";
     state.holdProgress = 0;
@@ -394,8 +394,9 @@
     if (state.levelStatus !== "playing") return;
 
     const isLevel2 = state.stage === "monsoon";
-    const abOk = Math.abs(state.pressure.diffAB) <= 12;
-    const bcOk = Math.abs(state.pressure.diffBC) <= 12;
+    const tol = isLevel2 ? 9 : 12; // tighter tolerance in Level 2
+    const abOk = Math.abs(state.pressure.diffAB) <= tol;
+    const bcOk = Math.abs(state.pressure.diffBC) <= tol;
     const eqReady = isLevel2
       ? abOk && bcOk && !state.jammedA && !state.jammedB
       : (abOk || state.columnsBalanced) && !state.jammedA;
@@ -580,29 +581,29 @@
     state.gateA += (state.targetGateA - state.gateA) * Math.min(1, inertiaA * dt);
     state.gateB += (state.targetGateB - state.gateB) * Math.min(1, inertiaB * dt);
 
-    // Calm rain intensity in Beginner stage vs heavier surges in Monsoon stage
+    // Calm rain intensity in Beginner stage vs heavier, faster surges in Level 2
     const isCalm = state.stage === "beginner";
     state.rainIntensity = isCalm
       ? 0.34 + Math.sin(state.time * 0.25) * 0.08
-      : 0.72 + Math.sin(state.time * 0.45) * 0.18;
+      : 0.88 + Math.sin(state.time * 0.65) * 0.22;
 
     // Calculate hydrostatic pressure & bidirectional ΔP between linked tanks
     computePressures();
 
-    // --- Phase 11/14: Surge Timer & Lower Control Lever Submerging System ---
+    // --- Phase 11/16: Tighter Surge Timer & Lower Control Lever Submerging ---
     state.submergeTimer -= dt;
     if (state.submergePulse > 0) state.submergePulse = Math.max(0, state.submergePulse - dt);
     if (state.submergeTimer <= 0) {
-      state.submergeTimer = isCalm ? 15.0 : 10.0;
+      state.submergeTimer = isCalm ? 15.0 : 7.5;
       state.submergeStage = Math.min(4, state.submergeStage + 1);
       state.submergePulse = 1.6;
-      state.upperLevel = Math.min(1, state.upperLevel + (isCalm ? 0.04 : 0.06));
-      state.midLevel = Math.min(1, state.midLevel + (isCalm ? 0.05 : 0.08));
-      state.lowerLevel = Math.min(1, state.lowerLevel + (isCalm ? 0.07 : 0.12));
+      state.upperLevel = Math.min(1, state.upperLevel + (isCalm ? 0.04 : 0.08));
+      state.midLevel = Math.min(1, state.midLevel + (isCalm ? 0.05 : 0.10));
+      state.lowerLevel = Math.min(1, state.lowerLevel + (isCalm ? 0.07 : 0.14));
     }
 
-    // Continuously rising inflow pushes tank levels upward unless relieved by sluice gates
-    const rainInflow = (isCalm ? 0.046 : 0.068) * state.rainIntensity;
+    // Continuously rising inflow pushes tank levels upward faster in Level 2
+    const rainInflow = (isCalm ? 0.046 : 0.084) * state.rainIntensity;
     const valleyDrain = 0.018 + state.lowerLevel * 0.024;
 
     state.upperLevel = Math.max(0.08, Math.min(1, state.upperLevel + (rainInflow - state.pressure.flowA) * dt));
@@ -1591,17 +1592,17 @@
     ctx.fillStyle = "rgba(210, 226, 240, 0.78)";
     ctx.font = "500 13px 'Segoe UI', sans-serif";
     ctx.textAlign = "right";
-    const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (SPLIT LANES)";
+    const stageName = state.stage === "beginner" ? "LEVEL 1 (BEGINNER)" : "LEVEL 2 (ADVANCED)";
     ctx.fillText(
-      `Phase 15: ${stageName}  •  1/2: Switch  •  ${state.fps} FPS`,
+      `Phase 16: ${stageName}  •  1/2: Switch  •  ${state.fps} FPS`,
       SCREEN.width - 24,
       29
     );
 
-    // Dual Pressure Target Tracker pill in Level 2
+    // Dual Pressure Target Tracker pill in Level 2 (tighter ±9 kPa tolerance)
     if (state.stage === "monsoon" && state.levelStatus === "playing") {
-      const abOk = Math.abs(state.pressure.diffAB) <= 12;
-      const bcOk = Math.abs(state.pressure.diffBC) <= 12;
+      const abOk = Math.abs(state.pressure.diffAB) <= 9;
+      const bcOk = Math.abs(state.pressure.diffBC) <= 9;
       ctx.fillStyle = "rgba(13, 22, 30, 0.88)";
       ctx.strokeStyle = abOk && bcOk ? "#4cd98e" : "rgba(196, 164, 98, 0.65)";
       ctx.lineWidth = 1.5;
